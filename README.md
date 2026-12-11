@@ -33,3 +33,7 @@ CMJ, SJ, CMJ a una pierna y drop jump a partir de un vídeo a cámara lenta (240
 Los resultados se guardan solo en el dispositivo (historial por jugador, exportable a CSV). El vídeo no sale del dispositivo.
 
 Las medidas son orientativas: sirven para comparar al mismo jugador con el mismo montaje.
+
+## Publicar una versión nueva
+
+iPhone y iPad guardan la app en caché. Al publicar, cambia la misma versión en `version.json`, en `V` dentro de `index.html` y en los `?v=` de `app.js` y `styles.css`. La app compara su versión con `version.json` al abrirse y al volver a primer plano, y si hay una más nueva se recarga sola.
