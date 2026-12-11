@@ -12,7 +12,28 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>ReadAPP</title>
-<link rel="stylesheet" href="styles.css?v=20261211d">
+<link rel="stylesheet" href="styles.css?v=2026-12-11e">
+<script>
+// Comprobación de versión: si el servidor tiene una versión más nueva que esta página (iPhone/iPad guardan
+// la app en caché, sobre todo desde la pantalla de inicio), recarga con ?v= para saltarse la caché.
+// Al publicar: cambiar la versión aquí, en version.json y en los ?v= de app.js y styles.css.
+(function () {
+  var V = "2026-12-11e";
+  function check() {
+    var home = document.getElementById("s-home");
+    if (home && home.hidden) return; // no recargar en mitad de un juego
+    fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j || !j.v || j.v === V) return;
+      var k = "readapp.reload." + j.v;
+      if (sessionStorage.getItem(k)) return;
+      sessionStorage.setItem(k, "1");
+      location.replace(location.pathname + "?v=" + encodeURIComponent(j.v));
+    }).catch(function () {});
+  }
+  addEventListener("load", check);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) check(); });
+})();
+</script>
 </head>
 <body>
 
@@ -401,6 +422,6 @@
   </div>
 </section>
 
-<script type="module" src="app.js?v=20261211d"></script>
+<script type="module" src="app.js?v=2026-12-11e"></script>
 </body>
 </html>
