@@ -1,5 +1,6 @@
 // ReadAPP: juegos de readaptación con detección de pose por cámara.
 // Juegos: Reacción lateral, Dianas, Equilibrio (con Espejo de posturas), Aterrizaje suave, Esquiva, Conos, Sentadilla con tempo.
+// Tests: Evaluación de salto (vídeo) y Y-Balance (cámara en directo).
 import { PoseLandmarker, FilesetResolver, DrawingUtils }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
@@ -1611,6 +1612,7 @@ const tempo = {
 
 const GAMES = { lateral, dianas, equilibrio, saltos, esquiva, conos, tempo };
 
+
 // ---------- Utilidades de resultados ----------
 function stat(big, label) { return `<div class="stat"><b>${big}</b><span>${label}</span></div>`; }
 function timeAsym(l, r, inj) {
@@ -1629,6 +1631,11 @@ function openConfig(key) {
   currentGame = key;
   const def = GAMES[key];
   $("cfg-title").textContent = def.name;
+  $("cfg-back").dataset.go = def.back || "s-games";
+  $("cfg-back").textContent = def.back === "s-tests" ? "‹ Tests" : "‹ Juegos";
+  $("cfg-preset").hidden = !!def.hideCommon;
+  $("cfg-common").hidden = !!def.hideCommon;
+  $("cfg-common").querySelectorAll("input").forEach((el) => (el.disabled = !!def.hideCommon));
   $("lbl-duration").textContent = def.durationLabel;
   form.querySelectorAll("fieldset[data-game]").forEach((fs) => { const on = fs.dataset.game === key; fs.hidden = !on; fs.disabled = !on; });
   form.preset.innerHTML = `<option value="">Personalizado</option>` + Object.entries(def.presetNames).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
@@ -1644,6 +1651,7 @@ function openConfig(key) {
   form.duration.min = mn; form.duration.max = mx;
   if (!(+form.duration.value >= mn && +form.duration.value <= mx)) form.duration.value = Object.values(def.presets)[0].duration;
   eqToggle();
+  ybFillLeg();
   show("s-config");
 }
 // Equilibrio: el modo Espejo de posturas usa sus propias opciones
@@ -1669,10 +1677,323 @@ form.addEventListener("submit", (e) => {
   };
   const raw = {};
   for (const el of form.elements) if (el.name && !el.disabled) raw[el.name] = el.type === "checkbox" ? el.checked : el.value;
+  delete raw.ybLeg; // la longitud de pierna se guarda por jugador
+  if (cfg.ll) ybLegs.set(cfg.player, cfg.ll);
   localStorage.setItem("readapta.lastform." + currentGame, JSON.stringify(raw));
   startGame(cfg);
 });
 $("btn-repeat").onclick = () => openConfig(lastSession?.game || currentGame);
+
+// ======================================================================
+// TEST: Y-BALANCE (alcance sobre una pierna en 3 direcciones)
+// ======================================================================
+// Cinta en Y: anterior (adelante) y dos posteriores a 135° (atrás-izquierda y atrás-derecha, vistas por el atleta).
+// La cámara va siempre en ángulo recto con la cinta que se mide, así el alcance queda en el plano de la imagen:
+// anterior = de lado; atrás-izquierda = delante-izquierda a 45°; atrás-derecha = delante-derecha a 45°.
+// Alcance = distancia horizontal en la imagen entre la punta del pie de apoyo y la punta del pie libre,
+// dividida por la longitud de pierna (cadera-tobillo) que mide la pose de pie en la calibración: sale en % de pierna.
+const YB_DIR = { ant: "Anterior", pm: "Posteromedial", pl: "Posterolateral" };
+const YB_ABBR = { ant: "ANT", pm: "PM", pl: "PL" };
+const LEG_NAME = { izq: "izquierda", der: "derecha" };
+const YB_FAULT = { apoyo: "Apoyó el pie libre", talon: "Levantó el talón", pie: "Movió el pie de apoyo", deteccion: "Se perdió la detección",
+  tiempo: "No volvió al inicio", manual: "Anulado a mano" };
+const YB_FOOT = { izq: { hip: 23, knee: 25, ank: 27, heel: 29, toe: 31 }, der: { hip: 24, knee: 26, ank: 28, heel: 30, toe: 32 } };
+// cinta física que corresponde a cada dirección según la pierna de apoyo (medial = hacia la otra pierna)
+const ybTape = (dir, leg) => (dir === "ant" ? "ant" : (dir === "pm") === (leg === "der") ? "bl" : "br");
+const YB_CAM = {
+  ant: { n: "①", title: "Cámara de lado", txt: "Trípode a un lado del atleta, a 2,5–3 m y a la altura de la rodilla, mirando la cinta ANTERIOR en ángulo recto. Tienen que verse el cuerpo entero y la cinta." },
+  bl: { n: "②", title: "Cámara delante a la izquierda (45°)", txt: "Trípode delante y a la IZQUIERDA del atleta, en diagonal, mirando en ángulo recto la cinta de ATRÁS-IZQUIERDA. A 2,5–3 m, a la altura de la rodilla." },
+  br: { n: "③", title: "Cámara delante a la derecha (45°)", txt: "Trípode delante y a la DERECHA del atleta, en diagonal, mirando en ángulo recto la cinta de ATRÁS-DERECHA. A 2,5–3 m, a la altura de la rodilla." },
+};
+// dibujo visto desde arriba: atleta en el centro mirando hacia arriba (adelante)
+function ybDiagram(on = null) {
+  const C = [100, 112], tip = { ant: [100, 22], bl: [38, 174], br: [162, 174] };
+  const cam = { ant: [22, 112, 0], bl: [40, 52, 45], br: [160, 52, -45] };
+  const lab = { ant: ["Anterior", 100, 14], bl: ["Atrás-izq.", 34, 192], br: ["Atrás-der.", 166, 192] };
+  const tapes = Object.entries(tip).map(([k, [x, y]]) => `<line class="tape${!on || on === k ? " on" : ""}" x1="${C[0]}" y1="${C[1]}" x2="${x}" y2="${y}"/><text x="${lab[k][1]}" y="${lab[k][2]}">${lab[k][0]}</text>`).join("");
+  const cams = Object.entries(cam).filter(([k]) => !on || on === k).map(([k, [x, y, r]]) =>
+    `<g class="cam" transform="translate(${x} ${y})"><rect x="-13" y="-10" width="26" height="20" rx="4" transform="rotate(${r})"/><text x="0" y="4">${YB_CAM[k].n}</text></g>`).join("");
+  return `<svg class="yb-svg" viewBox="0 0 200 200" aria-hidden="true">${tapes}
+    <circle class="athlete" cx="${C[0]}" cy="${C[1]}" r="9"/><path class="athlete" d="M ${C[0] - 6} ${C[1] - 8} L ${C[0]} ${C[1] - 20} L ${C[0] + 6} ${C[1] - 8} Z"/>${cams}</svg>`;
+}
+function ybBlocks(legs, injured) {
+  const L2 = legs === "both" ? (injured === "der" ? ["izq", "der"] : ["der", "izq"]) : [legs]; // primero la pierna sana
+  const out = L2.map((leg) => ({ dir: "ant", leg }));
+  if (L2.length === 2) { for (const tape of ["bl", "br"]) for (const leg of L2) for (const dir of ["pm", "pl"]) if (ybTape(dir, leg) === tape) out.push({ dir, leg }); }
+  else out.push({ dir: "pm", leg: L2[0] }, { dir: "pl", leg: L2[0] });
+  return out.map((b) => ({ ...b, tape: ybTape(b.dir, b.leg) }));
+}
+// longitud de pierna real (cm) recordada por jugador
+const ybLegs = {
+  key: "readapta.leglen",
+  all() { try { return JSON.parse(localStorage.getItem(this.key)) || {}; } catch { return {}; } },
+  get(p) { return this.all()[p] || null; },
+  set(p, v) { const a = this.all(); a[p] = v; localStorage.setItem(this.key, JSON.stringify(a)); },
+};
+function ybFillLeg() { if (currentGame === "ybalance") form.ybLeg.value = ybLegs.get(form.player.value.trim()) || ""; }
+form.player.addEventListener("change", ybFillLeg);
+$("yb-diagram").innerHTML = ybDiagram();
+const median = (a) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : null; };
+const deg = (r) => (r * 180) / Math.PI;
+
+const ybalance = {
+  name: "Y-Balance test",
+  back: "s-tests",
+  hideCommon: true,
+  durationRange: [1, 99999],
+  calibEachSet: true,
+  presets: { ybt: { duration: 600 } },
+  presetNames: { ybt: "Protocolo Y-Balance" },
+  readCfg(f) {
+    const legs = f.get("ybLegs"), blocks = ybBlocks(legs, f.get("injured")), nValid = Math.max(1, +f.get("ybValid") || 3);
+    return { legs, blocks, ll: +f.get("ybLeg") || null, nValid, nMax: Math.max(nValid, +f.get("ybMax") || 6),
+      touch: !!f.get("ybTouch"), heel: !!f.get("ybHeel"), sets: blocks.length, rest: 8, duration: 600 };
+  },
+  block: (g) => g.cfg.blocks[g.set - 1],
+  calibHintFor(g) {
+    const b = ybalance.block(g);
+    return `Dos pies juntos en el centro de la Y. Después: apoyo ${LEG_NAME[b.leg].toUpperCase()}, alcance ${YB_DIR[b.dir].toUpperCase()}`;
+  },
+  // de lado los hombros casi se superponen: solo se exige que la cadera esté quieta
+  calibBad(xs) { const r = (k) => Math.max(...xs.map((s) => s[k])) - Math.min(...xs.map((s) => s[k])); return r("x") > 0.04 || r("y") > 0.03; },
+  // medidas de cada fotograma de la calibración (de pie con los dos pies)
+  calibCheck(g, pose) {
+    if (g.calibStart == null) g.ybCal = [];
+    const W = canvas.width, H = canvas.height, b = ybalance.block(g), S = YB_FOOT[b.leg], R = YB_FOOT[b.leg === "der" ? "izq" : "der"];
+    const x = (i) => pose[i].x * W, y = (i) => pose[i].y * H;
+    const leg = (F) => Math.hypot(x(F.hip) - x(F.ank), y(F.hip) - y(F.ank));
+    const shMid = [(x(11) + x(12)) / 2, (y(11) + y(12)) / 2], hpMid = [(x(23) + x(24)) / 2, (y(23) + y(24)) / 2];
+    g.ybCal.push({
+      leg: (leg(S) + leg(R)) / 2, floor: Math.max(...[27, 28, 29, 30, 31, 32].map(y)), dx: x(R.toe) - x(S.toe), heel: y(S.heel),
+      shW: Math.abs(x(11) - x(12)), pelvis: deg(Math.atan2(y(R.hip) - y(S.hip), Math.max(1, Math.abs(x(R.hip) - x(S.hip))))),
+      trunk: deg(Math.atan2(Math.abs(shMid[0] - hpMid[0]), hpMid[1] - shMid[1])),
+    });
+    return true;
+  },
+  afterCalib(g) {
+    const m = (k) => median(g.ybCal.map((s) => s[k])), b = ybalance.block(g);
+    const legPx = Math.max(40, m("leg")), view = m("shW") / legPx;
+    g.yb = { b, legPx, view, frontal: view > 0.25, floorY: m("floor"), dx0: m("dx"), heelY: m("heel"), shWpx: m("shW"),
+      pelv0: m("pelvis"), trunk0: m("trunk"), n: 0, nv: 0, st: "wait", waitUntil: 0, buf: [], att: null, msg: null, doneAt: null, last: null };
+    g.calibWarn = b.tape === "ant"
+      ? (view > 0.3 ? "La cámara parece de frente: para el alcance anterior va de lado" : "")
+      : view < 0.12 ? "La cámara parece de lado: para esta dirección va delante en diagonal (45°)" : view > 0.45 ? "La cámara parece de frente: gírala a 45°" : "";
+    if (!g.calibWarn) g.calibWarn = `Apoyo ${LEG_NAME[b.leg]} · ${YB_DIR[b.dir]}`;
+  },
+  begin(g) { ybalance.toMove(g); },
+  toMove(g) {
+    const b = ybalance.block(g), cam = YB_CAM[b.tape];
+    g.phase = "ybMove";
+    overlay.innerHTML = `<div class="yb-move"><div>${cam.n} ${cam.title}</div>${ybDiagram(b.tape)}<small>${cam.txt}<br>Siguiente: apoyo ${LEG_NAME[b.leg]}, alcance ${YB_DIR[b.dir].toLowerCase()}.</small></div>`;
+    const btn = $("btn-next");
+    btn.hidden = false;
+    btn.onclick = () => { btn.hidden = true; overlay.innerHTML = ""; enterCalib(); };
+  },
+  onAbort() { $("btn-next").hidden = true; },
+  restMsg(g, s) { const b = ybalance.block(g); return [`Cambio de pierna ${s}`, `Siguiente: apoyo ${LEG_NAME[b.leg]}, alcance ${YB_DIR[b.dir].toLowerCase()}. La cámara se queda donde está.`]; },
+  hudSet: (g) => `Dirección ${g.set}/${g.cfg.sets}`,
+  hudTime: (g) => (g.yb ? `Válidos ${g.yb.nv}/${g.cfg.nValid}` : ""),
+  startSet(g) { g.phase = "yb"; g.setEnd = Infinity; g.yb.st = "wait"; },
+  update(g, t, pose) {
+    if (g.phase === "ybMove") return;
+    const Y = g.yb, c = g.cfg, b = Y.b;
+    hud.score.textContent = `Intento ${Y.n + (Y.att ? 1 : 0)}`;
+    if (Y.doneAt) { if (t >= Y.doneAt) return ybalance.nextBlock(g); return ybalance.draw(g, t, null); }
+    if (!pose) {
+      if (Y.att && t - g.lastPoseT > 700) ybalance.close(g, t, "deteccion");
+      return ybalance.draw(g, t, null);
+    }
+    const W = canvas.width, H = canvas.height, S = YB_FOOT[b.leg], R = YB_FOOT[b.leg === "der" ? "izq" : "der"];
+    const x = (i) => pose[i].x * W, y = (i) => pose[i].y * H;
+    Y.buf.push(x(R.toe) - x(S.toe)); if (Y.buf.length > 3) Y.buf.shift();
+    const dx = median(Y.buf), disp = Math.abs(dx - Y.dx0) / Y.legPx, reach = Math.abs(dx) / Y.legPx;
+    Y.last = { sx: x(S.toe), rx: x(R.toe), reach };
+    if (Y.st === "wait") { if (t >= Y.waitUntil && disp < 0.1) Y.st = "ready"; }
+    else if (Y.st === "ready" && disp > 0.15) {
+      Y.st = "reach";
+      Y.att = { t0: t, max: 0, maxDisp: 0, toe0: x(S.toe), fault: null, lowT: null, heelT: null, moveT: null, valgus: null, pelvis: null, trunk: null };
+    }
+    const A = Y.att;
+    if (Y.st === "reach" && A) {
+      A.maxDisp = Math.max(A.maxDisp, disp);
+      if (reach > A.max) {
+        A.max = reach;
+        // calidad del movimiento en el momento de máximo alcance
+        const shMid = [(x(11) + x(12)) / 2, (y(11) + y(12)) / 2], hpMid = [(x(23) + x(24)) / 2, (y(23) + y(24)) / 2];
+        A.trunk = Math.max(0, deg(Math.atan2(Math.abs(shMid[0] - hpMid[0]), hpMid[1] - shMid[1])) - Y.trunk0);
+        if (Y.frontal) {
+          A.valgus = equilibrio.valgus(pose, b.leg === "der" ? 1 : -1, Y.shWpx);
+          A.pelvis = deg(Math.atan2(y(R.hip) - y(S.hip), Math.max(1, Math.abs(x(R.hip) - x(S.hip))))) - Y.pelv0;
+        }
+      }
+      const footLow = Math.max(y(R.ank), y(R.heel), y(R.toe));
+      const hold = (key, cond, ms_, fault) => { if (cond) { A[key] ??= t; if (t - A[key] > ms_) A.fault ??= fault; } else A[key] = null; };
+      hold("lowT", c.touch && disp > 0.25 && footLow >= Y.floorY - 0.025 * Y.legPx, 300, "apoyo");
+      hold("heelT", c.heel && y(S.heel) < Y.heelY - 0.04 * Y.legPx, 200, "talon");
+      hold("moveT", Math.abs(x(S.toe) - A.toe0) / Y.legPx > 0.1, 200, "pie");
+      if (disp < 0.1) ybalance.close(g, t);
+      else if (t - A.t0 > 15000) ybalance.close(g, t, A.fault || "tiempo");
+    }
+    ybalance.draw(g, t, pose);
+  },
+  close(g, t, why = null) {
+    const Y = g.yb, A = Y.att, c = g.cfg, b = Y.b;
+    Y.att = null; Y.st = "wait"; Y.waitUntil = t + 1000; Y.buf = [];
+    const fault = why || A.fault;
+    if (A.maxDisp < 0.2 && !fault) return; // movimiento pequeño: no era un intento
+    Y.n++;
+    const valid = !fault;
+    if (valid) Y.nv++;
+    g.trials.push({ set: g.set, dir: b.dir, leg: b.leg, n: Y.n, valid, fault: fault || null, pct: 100 * A.max, ll: c.ll,
+      view: Y.view, frontal: Y.frontal, valgus: A.valgus, pelvis: A.pelvis, trunk: A.trunk });
+    beep(valid ? 1200 : 400, 120);
+    flash(valid ? "#38a16955" : "#e53e3e55", true); setTimeout(hideStim, 300);
+    Y.msg = { txt: valid ? `Intento ${Y.n}: ${Math.round(100 * A.max)} % ✓` : `Intento ${Y.n} no vale: ${YB_FAULT[fault]}`, col: valid ? "#c6ff3d" : "#feb2b2", until: t + 2200 };
+    if (Y.nv >= c.nValid || Y.n >= c.nMax) Y.doneAt = t + 2000;
+  },
+  nextBlock(g) {
+    const prev = ybalance.block(g);
+    if (g.set >= g.cfg.sets) return endGame();
+    g.set++;
+    hideStim();
+    if (ybalance.block(g).tape !== prev.tape) return ybalance.toMove(g);
+    Object.assign(g, { phase: "rest", restEnd: now() + g.cfg.rest * 1000, lastCount: null });
+  },
+  draw(g, t, pose) {
+    const Y = g.yb, b = Y.b, W = canvas.width;
+    text(W / 2, 50, `Apoyo ${LEG_NAME[b.leg]} · ${YB_DIR[b.dir]}`, 40, "#fff");
+    if (Y.last && pose) {
+      // línea del suelo desde la punta del pie de apoyo hasta el alcance actual y el máximo del intento
+      const fy = Y.floorY + 8, sx = Y.last.sx;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "#ffffff55"; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(sx, fy); ctx.lineTo(Y.last.rx, fy); ctx.stroke();
+      if (Y.att && Y.att.max > 0) {
+        const mx = sx + Math.sign(Y.last.rx - sx || 1) * Y.att.max * Y.legPx;
+        ctx.strokeStyle = "#c6ff3d"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(mx, fy - 40); ctx.lineTo(mx, fy + 20); ctx.stroke();
+      }
+      ctx.fillStyle = "#ff3d8b"; ctx.beginPath(); ctx.arc(sx, fy, 9, 0, Math.PI * 2); ctx.fill();
+    }
+    if (Y.att) text(W / 2, 110, `${Math.round(100 * Y.att.max)} %`, 64, Y.att.fault ? "#feb2b2" : "#c6ff3d");
+    else if (Y.msg && t < Y.msg.until) text(W / 2, 110, Y.msg.txt, 40, Y.msg.col);
+    else if (Y.doneAt) text(W / 2, 110, "Dirección terminada", 44, "#c6ff3d");
+    else if (Y.st === "ready") text(W / 2, 110, `Alcanza ${YB_DIR[b.dir].toLowerCase()} y vuelve`, 40, "#fff");
+  },
+  summarize(trials) {
+    const m = { ll: trials.find((t) => t.ll)?.ll || null, validos: trials.filter((t) => t.valid).length, intentos: trials.length };
+    const legs = ["izq", "der"].filter((l) => trials.some((t) => t.leg === l));
+    for (const leg of legs) {
+      for (const dir of ["ant", "pm", "pl"]) {
+        const all = trials.filter((t) => t.leg === leg && t.dir === dir), v = all.filter((t) => t.valid);
+        if (!all.length) continue;
+        const best = v.length ? Math.max(...v.map((t) => t.pct)) : null;
+        m[`${dir}_${leg}`] = best;
+        m[`n_${dir}_${leg}`] = v.length;
+        if (m.ll && best != null) m[`${dir}_${leg}_cm`] = (best * m.ll) / 100;
+      }
+      const d3 = ["ant", "pm", "pl"].map((d) => m[`${d}_${leg}`]);
+      m[`comp_${leg}`] = d3.every((v) => v != null) ? mean(d3) : null;
+      const q = trials.filter((t) => t.leg === leg && t.valid);
+      const fr = q.filter((t) => t.valgus != null), pel = q.filter((t) => t.pelvis != null);
+      m[`valgo_${leg}_pct`] = fr.length ? pct(fr.filter((t) => t.valgus > 0.2).length, fr.length) : null;
+      m[`pelvis_${leg}_deg`] = pel.length ? mean(pel.map((t) => t.pelvis)) : null;
+      const tr = (dirs) => { const a = q.filter((t) => dirs.includes(t.dir) && t.trunk != null); return a.length ? mean(a.map((t) => t.trunk)) : null; };
+      m[`tronco_ant_${leg}_deg`] = tr(["ant"]);
+      m[`tronco_post_${leg}_deg`] = tr(["pm", "pl"]);
+    }
+    if (legs.length === 2) {
+      for (const d of ["ant", "pm", "pl", "comp"]) {
+        const a = m[`${d}_izq`], b = m[`${d}_der`];
+        if (a == null || b == null) continue;
+        m[`asim_${d}_pct`] = Math.abs(a - b);
+        if (m.ll && d !== "comp") m[`asim_${d}_cm`] = (Math.abs(a - b) * m.ll) / 100;
+      }
+    }
+    return m;
+  },
+  // resumen completo de una sesión: medidas de la cámara + cinta anotada a mano
+  fullSummary(s) {
+    const m = ybalance.summarize(s.trials), tape = s.tape || {};
+    for (const [k, v] of Object.entries(tape)) if (v != null) m[`cinta_${k}`] = v;
+    for (const leg of ["izq", "der"]) {
+      const d3 = ["ant", "pm", "pl"].map((d) => tape[`${d}_${leg}`]);
+      if (m.ll && d3.every((v) => v != null)) m[`comp_cinta_${leg}`] = (100 * d3.reduce((a, b) => a + b, 0)) / (3 * m.ll);
+    }
+    return m;
+  },
+  asym(m) {
+    if (m.asim_ant_cm != null) return { v: m.asim_ant_cm, txt: `${m.asim_ant_cm.toFixed(1)} cm`, label: "Asimetría anterior" };
+    if (m.asim_ant_pct != null) return { v: m.asim_ant_pct, txt: `${m.asim_ant_pct.toFixed(1)} % LP`, label: "Asimetría anterior" };
+    return null;
+  },
+  results(s) {
+    const m = s.summary, legs = ["izq", "der"].filter((l) => s.trials.some((t) => t.leg === l)), two = legs.length === 2;
+    const P_ = (v) => (v == null ? "–" : `${Math.round(v)} %`), C_ = (v) => (v == null ? "" : `<br><small>${v.toFixed(1)} cm</small>`);
+    const prev = loadSessions().filter((x) => x.game === "ybalance" && x.player === s.player && x.id < s.id).sort((a, b) => b.id - a.id)[0];
+    const pv = (k) => (prev?.summary?.[k] != null ? ` · antes ${Math.round(prev.summary[k])} %` : "");
+    const asymCell = (d) => {
+      if (m[`asim_${d}_cm`] != null) { const v = m[`asim_${d}_cm`]; return `${v.toFixed(1)} cm${d === "ant" && v >= 4 ? ' <span class="flag">⚠</span>' : ""}`; }
+      return m[`asim_${d}_pct`] != null ? `${m[`asim_${d}_pct`].toFixed(1)} % LP` : "–";
+    };
+    const a = ybalance.asym(m);
+    const head = `<tr><th></th>${legs.map((l) => `<th>Apoyo ${LEG_NAME[l]}</th>`).join("")}${two ? "<th>Diferencia</th>" : ""}</tr>`;
+    const tape = s.tape || {};
+    const diff = (d, l) => { const tp = tape[`${d}_${l}`], ap = m[`${d}_${l}_cm`]; return tp != null && ap != null ? `${ap - tp >= 0 ? "+" : ""}${(ap - tp).toFixed(1)}` : "–"; };
+    const qrow = (label, key, fmt) => `<tr><td>${label}</td>${legs.map((l) => `<td>${fmt(m[key.replace("#", l)])}</td>`).join("")}</tr>`;
+    const degTxt = (v) => (v == null ? "–" : `${Math.round(v)}°`);
+    return `
+    <div class="stats">
+      ${legs.map((l) => stat(P_(m[`comp_${l}`]), `Compuesto apoyo ${LEG_NAME[l]}${pv(`comp_${l}`)}`)).join("")}
+      ${two ? stat(a ? a.txt : "–", `${a ? a.label : "Asimetría anterior"}${m.asim_ant_cm != null && m.asim_ant_cm >= 4 ? " · ⚠ 4 cm o más" : ""}`) : ""}
+      ${stat(`${m.validos}/${m.intentos}`, "Intentos válidos")}
+    </div>
+    <h3>Mejor alcance (% de la longitud de pierna)</h3>
+    <table class="yb-table">${head}
+      ${["ant", "pm", "pl"].map((d) => `<tr><td>${YB_DIR[d]}</td>${legs.map((l) => `<td>${P_(m[`${d}_${l}`])}${C_(m[`${d}_${l}_cm`])}<small> · ${m[`n_${d}_${l}`] ?? 0} válidos</small></td>`).join("")}${two ? `<td>${asymCell(d)}</td>` : ""}</tr>`).join("")}
+      <tr><td><b>Compuesto</b></td>${legs.map((l) => `<td><b>${P_(m[`comp_${l}`])}</b></td>`).join("")}${two ? `<td>${m.asim_comp_pct != null ? m.asim_comp_pct.toFixed(1) + " %" : "–"}</td>` : ""}</tr>
+    </table>
+    <h3>Medida con la cinta (opcional)</h3>
+    <label class="yb-ll">Longitud de pierna (cm)<input type="number" step="0.5" min="40" max="130" data-ll value="${m.ll ?? ""}" placeholder="EIAS a maléolo"></label>
+    <table class="yb-table"><tr><th></th>${legs.map((l) => `<th>Cinta ${LEG_NAME[l]} (cm)</th><th>App − cinta</th>`).join("")}</tr>
+      ${["ant", "pm", "pl"].map((d) => `<tr><td>${YB_ABBR[d]}</td>${legs.map((l) => `<td><input type="number" step="0.5" min="0" max="200" data-tape="${d}_${l}" value="${tape[`${d}_${l}`] ?? ""}"></td><td>${diff(d, l)}</td>`).join("")}</tr>`).join("")}
+      ${legs.some((l) => m[`comp_cinta_${l}`] != null) ? `<tr><td>Compuesto cinta</td>${legs.map((l) => `<td>${P_(m[`comp_cinta_${l}`])}</td><td></td>`).join("")}</tr>` : ""}
+    </table>
+    <p class="note">Anota el mejor alcance que marca la cinta en cada dirección. La app guarda los dos valores, y la columna "App − cinta" te sirve para validar la medida de la cámara.</p>
+    <h3>Calidad del movimiento</h3>
+    <table>${head.replace("<th>Diferencia</th>", "")}
+      ${qrow("Valgo de rodilla (intentos)", "valgo_#_pct", pctTxt)}
+      ${qrow("Caída de la pelvis (media)", "pelvis_#_deg", degTxt)}
+      ${qrow("Flexión de tronco en anterior", "tronco_ant_#_deg", degTxt)}
+      ${qrow("Flexión de tronco en posteriores", "tronco_post_#_deg", degTxt)}
+    </table>
+    <p class="note">El valgo y la caída de la pelvis se miden en las direcciones posteriores (cámara a 45°) y son aproximados. La flexión de tronco es exacta con la cámara de lado (anterior). En las posteriores es normal flexionar más el tronco.</p>
+    <h3>Intentos</h3>
+    <div class="overflow"><table>
+      <tr><th>Dirección</th><th>Apoyo</th><th>#</th><th>Alcance</th><th>Estado</th><th></th></tr>
+      ${s.trials.map((t, i) => `<tr class="${t.valid ? "" : "inv"}"><td>${YB_ABBR[t.dir]}</td><td>${t.leg}</td><td>${t.n}</td><td>${Math.round(t.pct)} %${m.ll ? ` · ${((t.pct * m.ll) / 100).toFixed(1)} cm` : ""}</td>
+        <td>${t.valid ? "✓ válido" : YB_FAULT[t.fault] || "No válido"}</td><td><button class="mini" data-tgl="${i}">${t.valid ? "Anular" : "Validar"}</button></td></tr>`).join("")}
+    </table></div>
+    <p class="note">Mejor de los intentos válidos por dirección. Compuesto = (ANT + PM + PL) / (3 × longitud de pierna) × 100. Referencias orientativas (Plisky 2006): una diferencia anterior de 4 cm o más entre piernas y un compuesto por debajo del 94 % se asociaron a más riesgo de lesión. La longitud de pierna de la cámara va de la cadera al tobillo; con una sola cámara el alcance es aproximado, así que valídalo con la cinta.</p>`;
+  },
+  // cambios hechos en la pantalla de resultados (cinta, longitud de pierna, anular o validar intentos)
+  edit(e) {
+    const s = lastSession, el = e.target;
+    if (!s || s.game !== "ybalance") return;
+    if (el.matches("[data-tape]")) { s.tape = { ...(s.tape || {}) }; s.tape[el.dataset.tape] = el.value === "" ? null : +el.value; }
+    else if (el.matches("[data-ll]")) { const v = +el.value || null; s.trials.forEach((t) => (t.ll = v)); if (v) ybLegs.set(s.player, v); }
+    else if (el.matches("[data-tgl]")) { const t = s.trials[+el.dataset.tgl]; t.valid = !t.valid; if (!t.valid && !t.fault) t.fault = "manual"; if (t.valid && t.fault === "manual") t.fault = null; }
+    else return;
+    s.summary = ybalance.fullSummary(s);
+    s.perSet = [];
+    const all = loadSessions(), i = all.findIndex((x) => x.id === s.id);
+    if (i >= 0) { all[i] = s; saveSessions(all); }
+    renderResults(s);
+  },
+  histMain: (m) => ["izq", "der"].filter((l) => m[`comp_${l}`] !== undefined).map((l) => `${l === "izq" ? "Izq." : "Der."} ${m[`comp_${l}`] != null ? Math.round(m[`comp_${l}`]) + " %" : "–"}`).join(" · ") || "–",
+  histDetail: (m) => ["izq", "der"].filter((l) => m[`ant_${l}`] !== undefined).map((l) => `${l}: ${["ant", "pm", "pl"].map((d) => (m[`${d}_${l}`] != null ? Math.round(m[`${d}_${l}`]) : "–")).join("/")}`).join(" · "),
+};
+$("results").addEventListener("change", (e) => ybalance.edit(e));
+$("results").addEventListener("click", (e) => { if (e.target.closest("[data-tgl]")) ybalance.edit({ target: e.target.closest("[data-tgl]") }); });
+GAMES.ybalance = ybalance;
 
 // ---------- Motor común ----------
 let game = null, lastSession = null;
@@ -1706,6 +2027,7 @@ async function startGame(cfg) {
     return;
   }
   enterCalib();
+  def.begin?.(game);
   requestAnimationFrame(tick);
 }
 
@@ -1773,7 +2095,7 @@ function tick() {
           const xs = g.calibSamples, avg = (k) => mean(xs.map((s) => s[k]));
           const x = avg("x"), w = avg("w");
           const spread = Math.max(...xs.map((s) => Math.abs(s.x - x)));
-          if (w < 0.03 || spread > 0.4 * w) { g.calibSamples = []; g.calibStart = null; say("Quieto, por favor", "Vuelve a intentarlo"); break; }
+          if (def.calibBad ? def.calibBad(xs) : w < 0.03 || spread > 0.4 * w) { g.calibSamples = []; g.calibStart = null; say("Quieto, por favor", "Vuelve a intentarlo"); break; }
           g.center = { x, y: avg("y"), shW: w, shY: avg("shY"), hipY: avg("y"), ankY: avg("ankY"), noseY: avg("noseY") };
           g.d = 0; g.off = null;
           def.afterCalib(g, pose);
@@ -1796,7 +2118,7 @@ function tick() {
     case "rest": {
       const s = Math.ceil((g.restEnd - t) / 1000);
       const next = def.calibEachSet && def.calibHintFor ? ` · ${def.calibHintFor(g)}` : "";
-      say(`Descanso ${s}`, `Siguiente: serie ${g.set} de ${c.sets}${next}`);
+      if (def.restMsg) say(...def.restMsg(g, s)); else say(`Descanso ${s}`, `Siguiente: serie ${g.set} de ${c.sets}${next}`);
       if (s <= 3 && s !== g.lastCount) { g.lastCount = s; if (s > 0) beep(520, 90); }
       if (t >= g.restEnd) { if (def.calibEachSet) enterCalib(); else startSet(); }
       break;
@@ -1805,7 +2127,7 @@ function tick() {
       def.update(g, t, pose);
   }
   if (!["calib", "countdown", "rest", "done", "loading"].includes(g.phase)) {
-    hud.set.textContent = `Serie ${g.set}/${c.sets}`;
+    hud.set.textContent = def.hudSet ? def.hudSet(g) : `Serie ${g.set}/${c.sets}`;
     hud.time.textContent = def.hudTime ? def.hudTime(g, t) : `${Math.max(0, Math.ceil((g.setEnd - t) / 1000))} s`;
   } else { hud.set.textContent = hud.time.textContent = hud.score.textContent = ""; }
   if (game && game.phase !== "done") requestAnimationFrame(tick);
@@ -1840,7 +2162,7 @@ function renderHistory() {
   $("history").innerHTML = `<div class="overflow"><table>
     <tr><th>Fecha</th><th>Jugador</th><th>Juego</th><th>Resultado</th><th>Lados</th><th>Asim.</th><th></th></tr>
     ${rows.map((s) => { const d = GAMES[s.game], m = s.summary, a = d.asym(m, s.injured); return `<tr>
-      <td>${new Date(s.date).toLocaleDateString("es")}</td><td>${esc(s.player)}</td><td>${d.name}</td>
+      <td>${d.results ? `<button class="link" data-open="${s.id}">${new Date(s.date).toLocaleDateString("es")}</button>` : new Date(s.date).toLocaleDateString("es")}</td><td>${esc(s.player)}</td><td>${d.name}</td>
       <td>${d.histMain(m)}</td><td>${d.histDetail(m)}</td><td>${a ? a.txt : "–"}</td>
       <td><button class="del" data-del="${s.id}" title="Borrar">×</button></td></tr>`; }).join("")}
   </table></div>`;
@@ -1848,6 +2170,8 @@ function renderHistory() {
 $("hist-player").addEventListener("change", renderHistory);
 $("hist-game").addEventListener("change", renderHistory);
 $("history").addEventListener("click", (e) => {
+  const op = e.target.closest("[data-open]")?.dataset.open;
+  if (op) { const s = loadSessions().find((x) => String(x.id) === op); if (s) { lastSession = s; renderResults(s); show("s-results"); } return; }
   const id = e.target.closest("[data-del]")?.dataset.del;
   if (id && confirm("¿Borrar esta sesión?")) { saveSessions(loadSessions().filter((s) => String(s.id) !== id)); renderHistory(); }
 });
