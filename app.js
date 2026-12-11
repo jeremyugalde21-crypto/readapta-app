@@ -1,5 +1,5 @@
 // ReadAPP: juegos de readaptación con detección de pose por cámara.
-// Juegos: Reacción lateral, Dianas, Equilibrio.
+// Juegos: Reacción lateral, Dianas, Equilibrio (con Espejo de posturas), Aterrizaje suave, Esquiva, Conos, Sentadilla con tempo.
 import { PoseLandmarker, FilesetResolver, DrawingUtils }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
@@ -16,7 +16,7 @@ const pctTxt = (v) => (v == null ? "–" : `${Math.round(v)} %`);
 const sideName = (s) => (s > 0 ? "der" : "izq");
 
 // Landmarks MediaPipe Pose (izquierda/derecha = del atleta)
-const L = { nose: 0, lSh: 11, rSh: 12, lWr: 15, rWr: 16, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnk: 27, rAnk: 28, lFoot: 31, rFoot: 32 };
+const L = { nose: 0, lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnk: 27, rAnk: 28, lFoot: 31, rFoot: 32 };
 const vis = (p) => p && (p.visibility ?? 1) > 0.5 && p.x > 0.01 && p.x < 0.99 && p.y > 0.01 && p.y < 0.99;
 
 // ---------- Navegación ----------
@@ -416,6 +416,29 @@ const POSTURE = {
   "mono-der": { label: "Monopodal derecha", hint: "Apoyado solo en la pierna DERECHA, pie izquierdo levantado", stance: 1 },
   squat: { label: "Sentadilla", hint: "Baja a la sentadilla y mantén la posición" },
 };
+// ---- Espejo de posturas ----
+// Cada segmento se define en el plano de la cámara: [ángulo, acortamiento]. Ángulo 0° = hacia abajo, 90° = hacia fuera,
+// 180° = hacia arriba. Acortamiento 1 = se ve entero; menos de 1 = el segmento apunta hacia la cámara o se aleja de ella.
+// side: -1/+1 = pierna de apoyo (monopodal) o pierna delantera (zancada); izquierda/derecha del atleta.
+const SEG = (ua, fa, th = [0, 1], sh = [0, 1]) => ({ ua, fa, th, sh });
+const ARMS_DOWN = SEG([8, 1], [8, 1]);
+const MIRROR_POSES = [
+  { id: "Y", label: "Brazos en Y", group: "upper", R: SEG([150, 1], [150, 1]), L: SEG([150, 1], [150, 1]) },
+  { id: "T", label: "Brazos en T", group: "upper", R: SEG([90, 1], [90, 1]), L: SEG([90, 1], [90, 1]) },
+  { id: "W", label: "Brazos en W", group: "upper", R: SEG([55, 1], [155, 1]), L: SEG([55, 1], [155, 1]) },
+  { id: "zancada-izq", label: "Zancada, pierna IZQUIERDA delante", group: "lower", side: -1, L: SEG([8, 1], [8, 1], [0, 0.35], [0, 1]), R: SEG([8, 1], [8, 1], [0, 1], [0, 0.25]) },
+  { id: "zancada-der", label: "Zancada, pierna DERECHA delante", group: "lower", side: 1, R: SEG([8, 1], [8, 1], [0, 0.35], [0, 1]), L: SEG([8, 1], [8, 1], [0, 1], [0, 0.25]) },
+  { id: "bisagra", label: "Bisagra de cadera", group: "lower", trunk: 0.45, R: SEG([0, 0.9], [0, 0.9], [0, 0.95]), L: SEG([0, 0.9], [0, 0.9], [0, 0.95]) },
+  { id: "rodilla-izq", label: "Apoyo IZQUIERDO, rodilla arriba y brazos en T", group: "mono", side: -1, L: SEG([90, 1], [90, 1]), R: SEG([90, 1], [90, 1], [0, 0.3], [0, 1]) },
+  { id: "rodilla-der", label: "Apoyo DERECHO, rodilla arriba y brazos en T", group: "mono", side: 1, R: SEG([90, 1], [90, 1]), L: SEG([90, 1], [90, 1], [0, 0.3], [0, 1]) },
+  { id: "bisagra1-izq", label: "Bisagra a una pierna, apoyo IZQUIERDO", group: "mono", side: -1, trunk: 0.45, L: SEG([0, 0.9], [0, 0.9]), R: SEG([0, 0.9], [0, 0.9], [15, 0.3], [15, 0.3]) },
+  { id: "bisagra1-der", label: "Bisagra a una pierna, apoyo DERECHO", group: "mono", side: 1, trunk: 0.45, R: SEG([0, 0.9], [0, 0.9]), L: SEG([0, 0.9], [0, 0.9], [15, 0.3], [15, 0.3]) },
+];
+const MIRROR_GROUPS = { all: ["upper", "lower", "mono"], upper: ["upper"], lower: ["lower", "mono"], mono: ["mono"] };
+// puntos que se comparan: [lado, articulación del objetivo, landmark]
+const MIRROR_PTS = [["R", "sh", 12], ["L", "sh", 11], ["R", "el", 14], ["L", "el", 13], ["R", "wr", 16], ["L", "wr", 15],
+  ["R", "kn", 26], ["L", "kn", 25], ["R", "an", 28], ["L", "an", 27]];
+
 const equilibrio = {
   name: "Equilibrio",
   durationLabel: "Tiempo por serie (s)",
@@ -426,15 +449,17 @@ const equilibrio = {
     avanzada:   { duration: 30, sets: 4, rest: 40, ePosture: "mono-alt", eZone: "0.22", eDual: "none" },
     vuelta:     { duration: 30, sets: 6, rest: 30, ePosture: "mono-alt", eZone: "0.22", eDual: "arms" },
     dinamico:   { duration: 40, sets: 4, rest: 40, ePosture: "mono-alt", eZone: "0.22", eDual: "reach" },
+    espejo:     { duration: 60, sets: 3, rest: 45, ePosture: "bi", eZone: "0.22", eDual: "mirror", eMirror: "all", eHold: 5, eMatch: "75" },
   },
-  presetNames: { inicial: "Inicial: bipodal, zona amplia", intermedia: "Intermedia: monopodal alternando", avanzada: "Avanzada: monopodal, zona media", vuelta: "Vuelta al juego: monopodal con doble tarea", dinamico: "Dinámico: alcances sobre una pierna, dificultad progresiva" },
-  readCfg: (f) => ({ posture: f.get("ePosture"), zone: +f.get("eZone"), dual: f.get("eDual") }),
+  presetNames: { inicial: "Inicial: bipodal, zona amplia", intermedia: "Intermedia: monopodal alternando", avanzada: "Avanzada: monopodal, zona media", vuelta: "Vuelta al juego: monopodal con doble tarea", dinamico: "Dinámico: alcances sobre una pierna, dificultad progresiva", espejo: "Espejo de posturas: imitar la silueta y sostenerla" },
+  readCfg: (f) => ({ posture: f.get("ePosture"), zone: +f.get("eZone"), dual: f.get("eDual"), mirror: f.get("eMirror"), hold: +f.get("eHold"), match: +f.get("eMatch") }),
   postureFor(g) {
     const p = g.cfg.posture;
+    if (g.cfg.dual === "mirror") return "bi";
     if (p === "mono-alt") return g.set % 2 === 1 ? "mono-izq" : "mono-der";
     return p;
   },
-  calibHintFor(g) { return POSTURE[equilibrio.postureFor(g)].hint; },
+  calibHintFor(g) { return g.cfg.dual === "mirror" ? "De pie, de frente y con los brazos relajados a los lados" : POSTURE[equilibrio.postureFor(g)].hint; },
   calibCheck(g, pose) {
     const post = POSTURE[equilibrio.postureFor(g)];
     if (!post.stance) return true;
@@ -455,6 +480,7 @@ const equilibrio = {
     const C = g.center, H = canvas.height;
     g.ref.shY = C.shY * H; g.ref.torso = (C.hipY - C.shY) * H;
     g.ref.floorY = g.ref.floorY ?? C.ankY * H;
+    if (g.cfg.dual === "mirror") equilibrio.mirrorCalib(g, pose);
   },
   startSet(g) {
     Object.assign(g, { phase: "hold", acc: { tot: 0, inZone: 0, path: 0, dsum: 0, frames: 0, touches: 0, valgus: 0, dualN: 0, dualOk: 0 },
@@ -464,6 +490,7 @@ const equilibrio = {
       Object.assign(g.acc, { rN: 0, rOk: 0, rT: 0, rMax: g.lvl, rHand: 0, rFoot: 0 });
       g.reach = null; g.nextReach = now() + 1200;
     }
+    if (g.cfg.dual === "mirror") Object.assign(g, { mpose: null, mNext: now() + 600, mHip: null, mSim: null, mTgt: null, mMsg: null });
   },
   // ---- alcances sobre la pierna de apoyo (dificultad progresiva por niveles 1-6) ----
   spawnReach(g, t) {
@@ -514,6 +541,7 @@ const equilibrio = {
   },
   update(g, t, pose) {
     if (g.phase !== "hold") return;
+    if (g.cfg.dual === "mirror") return equilibrio.updateMirror(g, t, pose);
     if (t >= g.setEnd) { equilibrio.closeSet(g); return endSet(); }
     const dt = Math.min(100, t - g.lastT); g.lastT = t;
     const a = g.acc, z = g.cfg.zone, post = POSTURE[g.posture];
@@ -560,6 +588,155 @@ const equilibrio = {
     say("", "");
     hud.score.textContent = g.cfg.dual === "reach" ? `Nivel ${g.lvl} · ${a.rOk}/${a.rN}` : a.tot ? `En zona ${Math.round((100 * a.inZone) / a.tot)} %` : "";
   },
+  // ---- Espejo de posturas: medidas del atleta de pie (longitud de cada segmento en píxeles) ----
+  mirrorCalib(g, pose) {
+    const p = (i) => P(pose[i]), mid = (a, b) => ({ x: (p(a).x + p(b).x) / 2, y: (p(a).y + p(b).y) / 2 });
+    const two = (a, b, c, d) => (dist(p(a), p(b)) + dist(p(c), p(d))) / 2;
+    const trunk = Math.max(30, dist(mid(L.lSh, L.rSh), mid(L.lHip, L.rHip)));
+    g.mref = {
+      trunk, shHalf: dist(p(L.lSh), p(L.rSh)) / 2, hipHalf: dist(p(L.lHip), p(L.rHip)) / 2,
+      ua: Math.max(0.4 * trunk, two(L.lSh, L.lEl, L.rSh, L.rEl)), fa: Math.max(0.35 * trunk, two(L.lEl, L.lWr, L.rEl, L.rWr)),
+      th: Math.max(0.5 * trunk, two(L.lHip, L.lKnee, L.rHip, L.rKnee)), sh: Math.max(0.5 * trunk, two(L.lKnee, L.lAnk, L.rKnee, L.rAnk)),
+    };
+  },
+  // posición de cada articulación del objetivo, colgada de la cadera actual del atleta
+  mirrorTarget(g, pz, hip) {
+    const S = g.mref, tk = pz.trunk ?? 1, shC = { x: hip.x, y: hip.y - S.trunk * tk }, out = {};
+    for (const [s, key] of [[1, "R"], [-1, "L"]]) {
+      const d = pz[key];
+      const go = (from, [a, k], len) => { const r = (a * Math.PI) / 180; return { x: from.x - s * Math.sin(r) * len * k, y: from.y + Math.cos(r) * len * k }; };
+      const sh = { x: shC.x - s * S.shHalf, y: shC.y }, hp = { x: hip.x - s * S.hipHalf, y: hip.y };
+      const el = go(sh, d.ua, S.ua), kn = go(hp, d.th, S.th);
+      out[key] = { sh, el, wr: go(el, d.fa, S.fa), hp, kn, an: go(kn, d.sh, S.sh) };
+    }
+    out.head = { x: shC.x, y: shC.y - S.trunk * 0.4 * tk };
+    return out;
+  },
+  // pesos: cuentan más las articulaciones que la postura aleja de estar de pie con los brazos abajo
+  mirrorWeights(g, pz) {
+    const h = { x: 0, y: 0 }, a = equilibrio.mirrorTarget(g, pz, h);
+    const n = equilibrio.mirrorTarget(g, { R: ARMS_DOWN, L: ARMS_DOWN }, h);
+    return MIRROR_PTS.map(([k, j]) => 1 + 3 * Math.min(1, dist(a[k][j], n[k][j]) / g.mref.trunk));
+  },
+  startMirror(g, t) {
+    const groups = MIRROR_GROUPS[g.cfg.mirror] || MIRROR_GROUPS.all;
+    const pool = MIRROR_POSES.filter((p) => groups.includes(p.group) && p.id !== g.mPrev);
+    const pz = pick(pool.length ? pool : MIRROR_POSES);
+    g.mPrev = pz.id;
+    Object.assign(g, { mpose: pz, mW: equilibrio.mirrorWeights(g, pz), mSim: null, mTgt: null,
+      m: { t0: t, hold: 0, best: 0, simSum: 0, simN: 0, matchT: null, inPose: false, breaks: 0 } });
+    beep(980, 80);
+  },
+  finishMirror(g, t, ok) {
+    const m = g.m, pz = g.mpose;
+    g.trials.push({ set: g.set, mirror: true, pose: pz.id, label: pz.label, group: pz.group, side: pz.side || 0, ok,
+      tMatch: m.matchT, hold: m.hold / 1000, sim: m.simN ? m.simSum / m.simN : m.best || null, best: m.best, breaks: m.breaks });
+    flash(ok ? "#38a16966" : "#e53e3e55", true); setTimeout(hideStim, 250);
+    beep(ok ? 1200 : 220, ok ? 90 : 200);
+    g.mMsg = { txt: ok ? "¡Conseguido!" : "Siguiente postura", until: t + 1300, ok };
+    Object.assign(g, { mpose: null, mTgt: null, mNext: t + 1500 });
+  },
+  updateMirror(g, t, pose) {
+    if (t >= g.setEnd) return endSet(); // la postura a medias no se cuenta
+    const c = g.cfg, dt = Math.min(100, t - g.lastT); g.lastT = t;
+    if (!g.mpose) { if (t >= g.mNext) equilibrio.startMirror(g, t); }
+    else {
+      const m = g.m;
+      if (pose) {
+        const hip = { x: ((pose[L.lHip].x + pose[L.rHip].x) / 2) * canvas.width, y: ((pose[L.lHip].y + pose[L.rHip].y) / 2) * canvas.height };
+        g.mHip = g.mHip ? { x: g.mHip.x * 0.5 + hip.x * 0.5, y: g.mHip.y * 0.5 + hip.y * 0.5 } : hip;
+        const tg = (g.mTgt = equilibrio.mirrorTarget(g, g.mpose, g.mHip));
+        const tol = g.mref.trunk;
+        g.mPer = MIRROR_PTS.map(([k, j, i]) => Math.max(0, 1 - dist(P(pose[i]), tg[k][j]) / tol));
+        const sim = (100 * g.mPer.reduce((a, v, i) => a + v * g.mW[i], 0)) / g.mW.reduce((a, v) => a + v, 0);
+        g.mSim = g.mSim == null ? sim : g.mSim * 0.6 + sim * 0.4;
+        m.best = Math.max(m.best, g.mSim);
+        const inP = g.mSim >= c.match;
+        if (inP) { m.hold += dt; m.matchT ??= t - m.t0; m.simSum += g.mSim; m.simN++; }
+        else if (m.inPose) m.breaks++;
+        m.inPose = inP;
+      }
+      if (m.hold >= c.hold * 1000) equilibrio.finishMirror(g, t, true);
+      else if (t - m.t0 > c.hold * 1000 + 10000) equilibrio.finishMirror(g, t, false);
+    }
+    equilibrio.drawMirror(g, t);
+    say("", "");
+    const st = g.trials.filter((x) => x.set === g.set);
+    hud.score.textContent = `Posturas ${st.filter((x) => x.ok).length}/${st.length}`;
+  },
+  drawMirror(g, t) {
+    const W = canvas.width, c = g.cfg, tg = g.mTgt, R = g.mref;
+    if (g.mMsg && t < g.mMsg.until) text(W / 2, 70, g.mMsg.txt, 56, g.mMsg.ok ? "#c6ff3d" : "#feb2b2");
+    if (!g.mpose) { if (!g.mMsg || t >= g.mMsg.until) text(W / 2, 70, "Prepárate…", 50); return; }
+    if (tg) {
+      const inP = g.mSim >= c.match, col = inP ? "#38a169" : "#22d3ee";
+      const seg = (a, b) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
+      const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      ctx.save(); ctx.globalAlpha = 0.55; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.strokeStyle = col; ctx.lineWidth = Math.max(14, R.trunk * 0.16);
+      seg(tg.R.sh, tg.L.sh); seg(tg.R.hp, tg.L.hp); seg(mid(tg.R.sh, tg.L.sh), mid(tg.R.hp, tg.L.hp));
+      for (const k of ["R", "L"]) { const s = tg[k]; seg(s.sh, s.el); seg(s.el, s.wr); seg(s.hp, s.kn); seg(s.kn, s.an); }
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(tg.head.x, tg.head.y, R.trunk * 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      // articulaciones: verde si coinciden, rojo si no
+      MIRROR_PTS.forEach(([k, j], i) => {
+        if (g.mW[i] < 1.5 && (g.mPer?.[i] ?? 1) >= 0.6) return; // solo se marcan las importantes o las que fallan
+        ctx.fillStyle = (g.mPer?.[i] ?? 0) >= 0.6 ? "#38a169" : "#e53e3e";
+        ctx.beginPath(); ctx.arc(tg[k][j].x, tg[k][j].y, Math.max(9, R.trunk * 0.07), 0, Math.PI * 2); ctx.fill();
+      });
+    }
+    // nombre de la postura, similitud y barra de tiempo sostenido
+    text(W / 2, 50, g.mpose.label, 40);
+    text(W / 2, 105, g.mSim == null ? "–" : `${Math.round(g.mSim)} %`, 56, g.mSim >= c.match ? "#c6ff3d" : "#fff");
+    const bw = W * 0.4, bx = W / 2 - bw / 2, by = 140, frac = Math.min(1, g.m.hold / (c.hold * 1000));
+    ctx.fillStyle = "#0008"; ctx.fillRect(bx, by, bw, 18);
+    ctx.fillStyle = "#c6ff3d"; ctx.fillRect(mirrored ? bx + bw * (1 - frac) : bx, by, bw * frac, 18);
+  },
+  summarizeMirror(a) {
+    const ok = a.filter((t) => t.ok), Ls = a.filter((t) => t.side < 0), Rs = a.filter((t) => t.side > 0);
+    const simOf = (arr) => (arr.length ? mean(arr.map((t) => t.sim).filter((v) => v != null)) : null);
+    const poses = {};
+    for (const t of a) {
+      const p = (poses[t.pose] ??= { label: t.label, n: 0, ok: 0, sims: [] });
+      p.n++; if (t.ok) p.ok++; if (t.sim != null) p.sims.push(t.sim);
+    }
+    return {
+      mN: a.length, mOk: ok.length, mPct: pct(ok.length, a.length), mSim: simOf(a), mMatchT: mean(ok.map((t) => t.tMatch).filter((v) => v != null)),
+      mHold: mean(a.map((t) => t.hold)), mBreaks: mean(a.map((t) => t.breaks)),
+      mPctL: Ls.length ? pct(Ls.filter((t) => t.ok).length, Ls.length) : null, mPctR: Rs.length ? pct(Rs.filter((t) => t.ok).length, Rs.length) : null,
+      mSimL: simOf(Ls), mSimR: simOf(Rs),
+      poses: Object.fromEntries(Object.entries(poses).map(([k, p]) => [k, { label: p.label, n: p.n, ok: p.ok, sim: p.sims.length ? mean(p.sims) : null }])),
+    };
+  },
+  resultsMirror(s, m) {
+    if (m.mN == null) return `<p class="empty">No se completó ninguna postura.</p>`;
+    const a = equilibrio.asym(m, s.injured), c = s.cfg;
+    return `
+    <p class="muted">Espejo de posturas · sostener ${c.hold} s · exigencia ${c.match} %</p>
+    <div class="stats">
+      ${stat(pctTxt(m.mPct), `Posturas conseguidas (${m.mOk}/${m.mN})`)}
+      ${stat(pctTxt(m.mSim), "Similitud media")}
+      ${stat(m.mMatchT != null ? `${(m.mMatchT / 1000).toFixed(1)} s` : "–", "Tiempo hasta encajar la postura")}
+      ${stat(m.mBreaks != null ? m.mBreaks.toFixed(1) : "–", "Salidas de la postura (media)")}
+      ${m.mSimL != null || m.mSimR != null ? stat(a ? a.txt : "–", a ? a.label : "Asimetría") : ""}
+    </div>
+    ${m.mSimL != null || m.mSimR != null ? `<table>
+      <tr><th></th><th>Izquierda</th><th>Derecha</th></tr>
+      <tr><td>Conseguidas</td><td>${pctTxt(m.mPctL)}</td><td>${pctTxt(m.mPctR)}</td></tr>
+      <tr><td>Similitud</td><td>${pctTxt(m.mSimL)}</td><td>${pctTxt(m.mSimR)}</td></tr>
+    </table>` : ""}
+    <h3>Por postura</h3>
+    <div class="overflow"><table>
+      <tr><th>Postura</th><th>Veces</th><th>Conseguidas</th><th>Similitud</th></tr>
+      ${Object.values(m.poses).map((p) => `<tr><td>${esc(p.label)}</td><td>${p.n}</td><td>${p.ok}</td><td>${pctTxt(p.sim)}</td></tr>`).join("")}
+    </table></div>
+    <h3>Por serie</h3>
+    <table>
+      <tr><th>Serie</th><th>Posturas</th><th>Similitud</th><th>Salidas</th></tr>
+      ${s.perSet.map((p) => `<tr><td>${p.set}</td><td>${p.mOk ?? 0}/${p.mN ?? 0}</td><td>${pctTxt(p.mSim)}</td><td>${p.mBreaks != null ? p.mBreaks.toFixed(1) : "–"}</td></tr>`).join("")}
+    </table>
+    <p class="note">Izquierda/derecha = pierna de apoyo (posturas a una pierna) o pierna delantera (zancada). La similitud compara la posición de hombros, codos, muñecas, rodillas y tobillos con la silueta, desde la vista frontal; es orientativa.</p>`;
+  },
   valgus(pose, s, shWpx) {
     const hip = P(pose[s > 0 ? L.rHip : L.lHip]), knee = P(pose[s > 0 ? L.rKnee : L.lKnee]), ank = P(pose[s > 0 ? L.rAnk : L.lAnk]);
     if (Math.abs(ank.y - hip.y) < 1) return 0;
@@ -576,7 +753,7 @@ const equilibrio = {
       valgusPct: a.tot ? (100 * a.valgus) / a.tot : null, dualN: a.dualN, dualOk: a.dualOk,
       ...(g.cfg.dual === "reach" ? { rN: a.rN, rOk: a.rOk, rT: a.rOk ? a.rT / a.rOk : null, rMax: a.rMax, rHand: a.rHand, rFoot: a.rFoot } : {}) });
   },
-  onAbort(g) { if (g.phase === "hold" && g.acc?.tot > 3000) equilibrio.closeSet(g); },
+  onAbort(g) { if (g.cfg.dual === "mirror") return; if (g.phase === "hold" && g.acc?.tot > 3000) equilibrio.closeSet(g); },
   draw(g) {
     if (g.cfg.dual === "reach") return equilibrio.drawReach(g);
     // la zona se dibuja ampliada (radio fijo) para que se vea bien; el punto se escala igual
@@ -610,6 +787,7 @@ const equilibrio = {
     if (g.touching) text(hip.x, hip.y + 1.4 * shWpx, "¡Pie al suelo!", 40, "#feb2b2");
   },
   summarize(trials) {
+    if (trials.some((t) => t.mirror)) return equilibrio.summarizeMirror(trials.filter((t) => t.mirror));
     const sets = trials.filter((t) => t.inZonePct != null);
     const avg = (f, arr = sets) => mean(arr.map(f).filter((v) => v != null));
     const Ls = sets.filter((t) => t.stance < 0), Rs = sets.filter((t) => t.stance > 0);
@@ -630,6 +808,15 @@ const equilibrio = {
     };
   },
   asym(m, inj) {
+    if (m.mN != null) {
+      if (m.mSimL == null || m.mSimR == null) return null;
+      if (inj === "izq" || inj === "der") {
+        const d = inj === "izq" ? m.mSimL - m.mSimR : m.mSimR - m.mSimL;
+        return { v: d, txt: `${d > 0 ? "+" : ""}${Math.round(d)} pts`, label: `Similitud: lado lesionado (${inj}.) vs sano` };
+      }
+      const d = Math.abs(m.mSimL - m.mSimR);
+      return { v: d, txt: `${Math.round(d)} pts`, label: "Diferencia de similitud entre lados" };
+    }
     if (m.rN != null) {
       if (m.rPctL == null || m.rPctR == null) return null;
       if (inj === "izq" || inj === "der") {
@@ -649,6 +836,7 @@ const equilibrio = {
   },
   results(s) {
     const m = s.summary, a = equilibrio.asym(m, s.injured), mono = m.zoneL != null || m.zoneR != null;
+    if (m.mN != null || s.cfg?.dual === "mirror") return equilibrio.resultsMirror(s, m);
     if (m.rN != null) return equilibrio.resultsReach(s, m, mono);
     return `
     <div class="stats">
@@ -690,8 +878,8 @@ const equilibrio = {
     </table></div>
     <p class="note">Niveles: 1 mano a los lados · 2 también arriba · 3 también abajo (sentadilla a una pierna) · 4 pie libre hacia fuera · 5 pie cruzado · 6 más lejos y más rápido. Sube de nivel con 3 aciertos seguidos y baja con 2 fallos.</p>`;
   },
-  histMain: (m) => (m.rN != null ? `${pctTxt(m.rPct)} alcances · nivel ${m.rMax}` : `${pctTxt(m.inZonePct)} en zona · oscil. ${m.sway != null ? Math.round(m.sway) : "–"}`),
-  histDetail: (m) => (m.rN != null ? `Alcances I/D: ${pctTxt(m.rPctL)} / ${pctTxt(m.rPctR)} · apoyos ${m.touches}` : m.zoneL != null || m.zoneR != null ? `En zona I/D: ${pctTxt(m.zoneL)} / ${pctTxt(m.zoneR)} · apoyos ${m.touches}` : `Rodilla dentro ${pctTxt(m.valgusPct)}`),
+  histMain: (m) => (m.mN != null ? `Espejo: ${pctTxt(m.mPct)} posturas · similitud ${pctTxt(m.mSim)}` : m.rN != null ? `${pctTxt(m.rPct)} alcances · nivel ${m.rMax}` : `${pctTxt(m.inZonePct)} en zona · oscil. ${m.sway != null ? Math.round(m.sway) : "–"}`),
+  histDetail: (m) => (m.mN != null ? `Similitud I/D: ${pctTxt(m.mSimL)} / ${pctTxt(m.mSimR)} · salidas ${m.mBreaks != null ? m.mBreaks.toFixed(1) : "–"}` : m.rN != null ? `Alcances I/D: ${pctTxt(m.rPctL)} / ${pctTxt(m.rPctR)} · apoyos ${m.touches}` : m.zoneL != null || m.zoneR != null ? `En zona I/D: ${pctTxt(m.zoneL)} / ${pctTxt(m.zoneR)} · apoyos ${m.touches}` : `Rodilla dentro ${pctTxt(m.valgusPct)}`),
 };
 
 // ======================================================================
@@ -1161,7 +1349,216 @@ const conos = {
   histDetail: (m) => `Reacción I/D: ${ms(m.rtL)} / ${ms(m.rtR)}`,
 };
 
-const GAMES = { lateral, dianas, equilibrio, saltos, esquiva, conos };
+// ======================================================================
+// JUEGO 7: SENTADILLA CON TEMPO
+// ======================================================================
+// Profundidad = bajada de la cadera respecto a la distancia cadera-rodilla de pie (100 % ≈ cadera a la altura de la rodilla).
+const SQ_POST = {
+  bi: { label: "Bipodal", hint: "De pie, pies al ancho de caderas, de frente a la cámara" },
+  "mono-izq": { label: "Pierna izquierda", hint: "Apoyado solo en la pierna IZQUIERDA, pie derecho levantado", stance: -1 },
+  "mono-der": { label: "Pierna derecha", hint: "Apoyado solo en la pierna DERECHA, pie izquierdo levantado", stance: 1 },
+};
+const SQ_PHASE = { ecc: ["BAJA", "#22d3ee"], pause: ["AGUANTA", "#f6e05e"], con: ["SUBE", "#c6ff3d"], top: ["ARRIBA", "#ffffff"] };
+const tempo = {
+  name: "Sentadilla con tempo",
+  durationLabel: "Repeticiones por serie",
+  durationRange: [1, 30],
+  calibEachSet: true,
+  presets: {
+    inicial:    { duration: 6, sets: 3, rest: 60, sqPosture: "bi", sqDepth: "70", sqEcc: 3, sqPause: 1, sqCon: 1, sqTop: 1.5 },
+    intermedia: { duration: 8, sets: 3, rest: 60, sqPosture: "bi", sqDepth: "100", sqEcc: 3, sqPause: 1, sqCon: 1, sqTop: 1 },
+    tendon:     { duration: 6, sets: 4, rest: 90, sqPosture: "bi", sqDepth: "70", sqEcc: 3, sqPause: 0, sqCon: 3, sqTop: 1 },
+    avanzada:   { duration: 6, sets: 4, rest: 60, sqPosture: "mono-alt", sqDepth: "40", sqEcc: 3, sqPause: 1, sqCon: 1, sqTop: 1.5 },
+    vuelta:     { duration: 6, sets: 4, rest: 60, sqPosture: "mono-alt", sqDepth: "70", sqEcc: 4, sqPause: 2, sqCon: 1, sqTop: 1.5 },
+  },
+  presetNames: {
+    inicial: "Inicial: bipodal 3-1-1, media sentadilla", intermedia: "Intermedia: bipodal 3-1-1, paralela",
+    tendon: "Tendón: lenta 3-0-3, media sentadilla", avanzada: "Avanzada: a una pierna 3-1-1, cuarto",
+    vuelta: "Vuelta al juego: a una pierna 4-2-1, media",
+  },
+  readCfg: (f) => ({ posture: f.get("sqPosture"), depth: +f.get("sqDepth"), ecc: +f.get("sqEcc"), pause: +f.get("sqPause"), con: +f.get("sqCon"), top: +f.get("sqTop") }),
+  postureFor(g) { const p = g.cfg.posture; return p === "mono-alt" ? (g.set % 2 === 1 ? "mono-izq" : "mono-der") : p; },
+  calibHintFor(g) { return SQ_POST[tempo.postureFor(g)].hint; },
+  calibCheck(g, pose) {
+    const post = SQ_POST[tempo.postureFor(g)];
+    if (!post.stance) return true;
+    const st = pose[post.stance > 0 ? L.rAnk : L.lAnk], fr = pose[post.stance > 0 ? L.lAnk : L.rAnk];
+    return (st.y - fr.y) * canvas.height > 0.25 * g.shW * canvas.width;
+  },
+  calibFailMsg: "Levanta más el pie libre",
+  afterCalib(g, pose) {
+    g.calibWarn = "";
+    g.posture = tempo.postureFor(g);
+    const H = canvas.height, W = canvas.width, post = SQ_POST[g.posture], hipY = g.center.y * H;
+    const kneeY = post.stance ? pose[post.stance > 0 ? L.rKnee : L.lKnee].y * H : ((pose[L.lKnee].y + pose[L.rKnee].y) / 2) * H;
+    g.sq = { hipY, hipX: g.center.x * W, thigh: Math.max(20, kneeY - hipY), shWpx: g.center.shW * W, shY: g.center.shY * H };
+  },
+  // guía del ritmo: fase actual, profundidad esperada y segundos que quedan de la fase
+  guide(g, t) {
+    const c = g.cfg, el = ((t - g.setStart) / 1000) % g.cycle;
+    const e1 = c.ecc, e2 = e1 + c.pause, e3 = e2 + c.con;
+    if (el < e1) return { ph: "ecc", depth: (c.depth * el) / c.ecc, left: e1 - el };
+    if (el < e2) return { ph: "pause", depth: c.depth, left: e2 - el };
+    if (el < e3) return { ph: "con", depth: c.depth * (1 - (el - e2) / c.con), left: e3 - el };
+    return { ph: "top", depth: 0, left: g.cycle - el };
+  },
+  startSet(g) {
+    const c = g.cfg, cycle = c.ecc + c.pause + c.con + c.top;
+    Object.assign(g, { phase: "squat", cycle, reps: 0, rep: null, sqBuf: [], sqD: 0, lastPh: null, lastMsg: null, finishAt: null,
+      setEnd: g.setStart + cycle * 1000 * c.duration * 2 + 15000 }); // tope de seguridad
+  },
+  hudTime: (g) => `Rep ${g.reps}/${g.cfg.duration}`,
+  update(g, t, pose) {
+    const c = g.cfg, R = g.sq;
+    if (t >= g.setEnd || (g.finishAt && t >= g.finishAt)) return endSet();
+    const gd = tempo.guide(g, t);
+    if (gd.ph !== g.lastPh) { g.lastPh = gd.ph; const f = { ecc: 660, pause: 880, con: 1100 }[gd.ph]; if (f) beep(f, 110); }
+    if (pose) {
+      const W = canvas.width, H = canvas.height;
+      const hip = { x: ((pose[L.lHip].x + pose[L.rHip].x) / 2) * W, y: ((pose[L.lHip].y + pose[L.rHip].y) / 2) * H };
+      g.sqD = g.sqD * 0.4 + ((100 * (hip.y - R.hipY)) / R.thigh) * 0.6;
+      const d = g.sqD, smp = { t, d, gd: gd.depth };
+      if (!g.rep) {
+        g.sqBuf = (g.sqBuf || []).filter((x) => t - x.t < 3000); g.sqBuf.push(smp); // muestras previas al inicio de la bajada
+        if (d > 12 && !g.finishAt) g.rep = { t0: t, s: g.sqBuf, maxD: d, vL: 0, vR: 0, shift: 0 };
+      } else g.rep.s.push(smp);
+      if (g.rep) {
+        const r = g.rep, post = SQ_POST[g.posture];
+        r.maxD = Math.max(r.maxD, d);
+        if (d > 30) {
+          for (const s of post.stance ? [post.stance] : [-1, 1]) {
+            const v = equilibrio.valgus(pose, s, R.shWpx);
+            if (s < 0) r.vL = Math.max(r.vL, v); else r.vR = Math.max(r.vR, v);
+          }
+          const sh = -(hip.x - R.hipX) / R.shWpx; // + = hacia la derecha del atleta
+          if (Math.abs(sh) > Math.abs(r.shift)) r.shift = sh;
+        }
+        if (d < Math.max(12, 0.15 * r.maxD)) { tempo.closeRep(g, t); g.sqBuf = []; }
+        else if (t - r.t0 > 20000) g.rep = null; // demasiado larga: se descarta
+      }
+    }
+    tempo.draw(g, gd);
+    hud.score.textContent = `Perfectas ${g.trials.filter((x) => x.set === g.set && x.good).length}`;
+  },
+  closeRep(g, t) {
+    const r = g.rep, c = g.cfg, post = SQ_POST[g.posture];
+    g.rep = null;
+    const maxD = r.maxD;
+    if (maxD < 25 || t - r.t0 < 600) return; // no era una repetición
+    // fases medidas entre el 15 % y el 85 % de la profundidad máxima, extrapoladas al recorrido completo
+    const lo = 0.15 * maxD, hi = 0.85 * maxD, S = r.s;
+    const iA = S.findIndex((x) => x.d >= hi);
+    let iB = S.length - 1; while (iB > iA && S[iB].d < hi) iB--;
+    let iS = iA; while (iS > 0 && S[iS].d >= lo) iS--;
+    let iE = iB; while (iE < S.length - 1 && S[iE].d >= lo) iE++;
+    const ecc = (S[iA].t - S[iS].t) / 700, con = (S[iE].t - S[iB].t) / 700;
+    const pause = Math.max(0, (S[iB].t - S[iA].t) / 1000 - 0.15 * (ecc + con));
+    const tol = (p) => Math.max(0.6, 0.3 * p);
+    const okE = Math.abs(ecc - c.ecc) <= tol(c.ecc), okP = Math.abs(pause - c.pause) <= tol(c.pause), okC = Math.abs(con - c.con) <= tol(c.con);
+    const tempoOk = okE && okP && okC, deep = maxD >= 0.9 * c.depth;
+    const vL = r.vL > 0.2, vR = r.vR > 0.2;
+    const valgus = post.stance ? (post.stance > 0 ? vR : vL) : vL || vR;
+    const sync = Math.max(0, 100 - (100 * mean(S.slice(iS, iE + 1).map((x) => Math.abs(x.d - x.gd)))) / c.depth);
+    const good = tempoOk && deep && !valgus;
+    g.reps++;
+    g.trials.push({ set: g.set, posture: g.posture, stance: post.stance || 0, depth: maxD, deep, ecc, pause, con, tempoOk, okE, okP, okC,
+      valgus, valgusL: vL, valgusR: vR, shift: r.shift, sync, good });
+    flash(good ? "#38a16966" : "#ed893666", true); setTimeout(hideStim, 250);
+    beep(good ? 1200 : 400, 90);
+    const why = good ? "¡Perfecta!" : !deep ? "Baja más" : valgus ? "Rodilla hacia dentro"
+      : !okE ? (ecc < c.ecc ? "Baja más lento" : "Baja más rápido")
+      : !okP ? (pause < c.pause ? "Aguanta más abajo" : "Pausa más corta")
+      : con < c.con ? "Sube más lento" : "Sube más rápido";
+    g.lastMsg = { txt: `${g.reps}/${c.duration} · ${why}`, until: now() + 1800 };
+    if (g.reps >= c.duration) g.finishAt = t + 900;
+  },
+  draw(g, gd) {
+    const R = g.sq, c = g.cfg, W = canvas.width, H = canvas.height;
+    const yAt = (d) => R.hipY + (d / 100) * R.thigh;
+    const side = R.hipX - 2.2 * R.shWpx > 40 ? -1 : 1;
+    const bx = R.hipX + side * 2.2 * R.shWpx;
+    const lineP = (x1, y1, x2, y2) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); };
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#ffffff40"; ctx.lineWidth = 14; lineP(bx, yAt(0), bx, yAt(c.depth * 1.15));
+    ctx.strokeStyle = "#c6ff3d"; ctx.lineWidth = 4; ctx.setLineDash([12, 10]);
+    lineP(R.hipX - side * 1.4 * R.shWpx, yAt(c.depth), bx + side * 30, yAt(c.depth)); ctx.setLineDash([]);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(bx, yAt(gd.depth), 24, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = g.sqD >= 0.9 * c.depth ? "#c6ff3d" : "#f6e05e";
+    ctx.beginPath(); ctx.arc(bx, yAt(Math.max(-10, Math.min(c.depth * 1.3, g.sqD))), 15, 0, Math.PI * 2); ctx.fill();
+    const [txt, col] = SQ_PHASE[gd.ph];
+    text(R.hipX, Math.max(60, R.shY - R.thigh * 1.3), gd.ph === "top" ? txt : `${txt} ${Math.ceil(gd.left)}`, 64, col);
+    if (g.lastMsg && now() < g.lastMsg.until) text(R.hipX, Math.min(H - 40, yAt(c.depth) + R.thigh * 1.6), g.lastMsg.txt, 42);
+  },
+  summarize(trials) {
+    const r = trials.filter((t) => t.depth != null);
+    const by = (s) => r.filter((t) => t.stance === s), L_ = by(-1), R_ = by(1);
+    const p = (a, f) => pct(a.filter(f).length, a.length);
+    const leftKnee = r.filter((t) => t.stance <= 0), rightKnee = r.filter((t) => t.stance >= 0);
+    return {
+      reps: r.length, depth: mean(r.map((t) => t.depth)), deepPct: p(r, (t) => t.deep), tempoPct: p(r, (t) => t.tempoOk),
+      goodPct: p(r, (t) => t.good), valgusPct: p(r, (t) => t.valgus), sync: mean(r.map((t) => t.sync)),
+      ecc: mean(r.map((t) => t.ecc)), pause: mean(r.map((t) => t.pause)), con: mean(r.map((t) => t.con)),
+      shift: mean(r.map((t) => t.shift)),
+      valgusLPct: p(leftKnee, (t) => t.valgusL), valgusRPct: p(rightKnee, (t) => t.valgusR),
+      nL: L_.length, nR: R_.length,
+      depthL: L_.length ? mean(L_.map((t) => t.depth)) : null, depthR: R_.length ? mean(R_.map((t) => t.depth)) : null,
+      goodL: p(L_, (t) => t.good), goodR: p(R_, (t) => t.good), tempoL: p(L_, (t) => t.tempoOk), tempoR: p(R_, (t) => t.tempoOk),
+    };
+  },
+  asym(m, inj) {
+    if (m.depthL == null || m.depthR == null) return null;
+    if (inj === "izq" || inj === "der") {
+      const v = (100 * (inj === "izq" ? m.depthL : m.depthR)) / (inj === "izq" ? m.depthR : m.depthL);
+      return { v, txt: `${Math.round(v)} %`, label: "Profundidad lesionada / sana" };
+    }
+    const v = (100 * Math.min(m.depthL, m.depthR)) / Math.max(m.depthL, m.depthR);
+    return { v, txt: `${Math.round(v)} %`, label: "Simetría de profundidad" };
+  },
+  results(s) {
+    const m = s.summary, c = s.cfg, a = tempo.asym(m, s.injured), mono = m.nL || m.nR;
+    const sec = (v) => (v == null ? "–" : `${v.toFixed(1)} s`);
+    const depthName = { 40: "cuarto", 70: "media", 100: "paralela" }[c.depth] || `${c.depth} %`;
+    const shiftTxt = m.shift == null ? "–" : Math.abs(m.shift) < 0.05 ? "Centrada" : `${Math.round(Math.abs(m.shift) * 100)} % hacia la ${m.shift > 0 ? "derecha" : "izquierda"}`;
+    return `
+    <p class="muted">Tempo ${c.ecc}-${c.pause}-${c.con} · profundidad objetivo: ${depthName}</p>
+    <div class="stats">
+      ${stat(pctTxt(m.goodPct), `Repeticiones perfectas (${m.reps} hechas)`)}
+      ${stat(pctTxt(m.tempoPct), "Cumplen el tempo")}
+      ${stat(pctTxt(m.deepPct), `Llegan a la profundidad · media ${m.depth != null ? Math.round(m.depth) : "–"} %`)}
+      ${stat(pctTxt(m.valgusPct), "Con rodilla hacia dentro")}
+      ${mono ? stat(a ? a.txt : "–", a ? a.label : "Simetría") : ""}
+    </div>
+    <table>
+      <tr><th>Tempo</th><th>Pedido</th><th>Medido (media)</th></tr>
+      <tr><td>Bajar</td><td>${c.ecc} s</td><td>${sec(m.ecc)}</td></tr>
+      <tr><td>Pausa abajo</td><td>${c.pause} s</td><td>${sec(m.pause)}</td></tr>
+      <tr><td>Subir</td><td>${c.con} s</td><td>${sec(m.con)}</td></tr>
+      <tr><td>Sincronía con la guía</td><td></td><td>${pctTxt(m.sync)}</td></tr>
+    </table>
+    ${mono ? `<h3>Por pierna</h3><table>
+      <tr><th></th><th>Izquierda</th><th>Derecha</th></tr>
+      <tr><td>Repeticiones</td><td>${m.nL}</td><td>${m.nR}</td></tr>
+      <tr><td>Profundidad</td><td>${m.depthL != null ? Math.round(m.depthL) + " %" : "–"}</td><td>${m.depthR != null ? Math.round(m.depthR) + " %" : "–"}</td></tr>
+      <tr><td>Cumplen el tempo</td><td>${pctTxt(m.tempoL)}</td><td>${pctTxt(m.tempoR)}</td></tr>
+      <tr><td>Rodilla hacia dentro</td><td>${pctTxt(m.valgusLPct)}</td><td>${pctTxt(m.valgusRPct)}</td></tr>
+    </table>` : `<table>
+      <tr><th></th><th>Izquierda</th><th>Derecha</th></tr>
+      <tr><td>Rodilla hacia dentro</td><td>${pctTxt(m.valgusLPct)}</td><td>${pctTxt(m.valgusRPct)}</td></tr>
+      <tr><td colspan="3">Desplazamiento de la cadera en el fondo: ${shiftTxt}</td></tr>
+    </table>`}
+    <h3>Por serie</h3>
+    <div class="overflow"><table>
+      <tr><th>Serie</th><th>Reps</th><th>Perfectas</th><th>Tempo</th><th>Profundas</th><th>Rodilla dentro</th></tr>
+      ${s.perSet.map((p) => `<tr><td>${p.set}</td><td>${p.reps}</td><td>${pctTxt(p.goodPct)}</td><td>${pctTxt(p.tempoPct)}</td><td>${pctTxt(p.deepPct)}</td><td>${pctTxt(p.valgusPct)}</td></tr>`).join("")}
+    </table></div>
+    <p class="note">Profundidad: 100 % = cadera a la altura de la rodilla (paralela). Una repetición cumple el tempo si cada fase está a ±0,6 s (o ±30 %) de lo pedido. Perfecta = tempo, profundidad y sin rodilla hacia dentro. Valores orientativos con cámara frontal.</p>`;
+  },
+  histMain: (m) => `${m.reps} reps · ${pctTxt(m.goodPct)} perfectas`,
+  histDetail: (m) => `Tempo ${pctTxt(m.tempoPct)} · prof. ${pctTxt(m.deepPct)} · rodilla dentro ${pctTxt(m.valgusPct)}`,
+};
+
+const GAMES = { lateral, dianas, equilibrio, saltos, esquiva, conos, tempo };
 
 // ---------- Utilidades de resultados ----------
 function stat(big, label) { return `<div class="stat"><b>${big}</b><span>${label}</span></div>`; }
@@ -1192,11 +1589,22 @@ function openConfig(key) {
       if (el.type === "checkbox") el.checked = v; else el.value = v;
     }
   } catch {}
+  const [mn, mx] = def.durationRange || [10, 180];
+  form.duration.min = mn; form.duration.max = mx;
+  if (!(+form.duration.value >= mn && +form.duration.value <= mx)) form.duration.value = Object.values(def.presets)[0].duration;
+  eqToggle();
   show("s-config");
 }
+// Equilibrio: el modo Espejo de posturas usa sus propias opciones
+function eqToggle() {
+  const m = form.eDual.value === "mirror";
+  form.querySelectorAll("[data-eq]").forEach((el) => (el.hidden = (el.dataset.eq === "mirror") !== m));
+}
+form.eDual.addEventListener("change", eqToggle);
 form.preset.addEventListener("change", () => {
   const p = GAMES[currentGame].presets[form.preset.value];
   if (p) for (const [k, v] of Object.entries(p)) if (form.elements[k]) form.elements[k].value = v;
+  eqToggle();
 });
 form.addEventListener("input", (e) => { if (!["preset", "player", "injured", "sound", "skeleton", "camera"].includes(e.target.name)) form.preset.value = ""; });
 form.addEventListener("submit", (e) => {
@@ -1346,7 +1754,7 @@ function tick() {
   }
   if (!["calib", "countdown", "rest", "done", "loading"].includes(g.phase)) {
     hud.set.textContent = `Serie ${g.set}/${c.sets}`;
-    hud.time.textContent = `${Math.max(0, Math.ceil((g.setEnd - t) / 1000))} s`;
+    hud.time.textContent = def.hudTime ? def.hudTime(g, t) : `${Math.max(0, Math.ceil((g.setEnd - t) / 1000))} s`;
   } else { hud.set.textContent = hud.time.textContent = hud.score.textContent = ""; }
   if (game && game.phase !== "done") requestAnimationFrame(tick);
 }

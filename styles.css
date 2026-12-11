@@ -183,3 +183,4 @@ th { color: var(--lime); }
 #s-home .card{align-items:center;justify-content:center;text-align:center;gap:4px;min-height:132px}
 #s-home .card .ic{font-size:40px;margin:0 0 6px}
 #s-home .card::after{right:-40px;top:-40px}
+[data-eq][hidden] { display: none !important; }
