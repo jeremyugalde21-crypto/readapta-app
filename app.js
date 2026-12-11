@@ -434,6 +434,43 @@ const MIRROR_POSES = [
   { id: "bisagra1-izq", label: "Bisagra a una pierna, apoyo IZQUIERDO", group: "mono", side: -1, trunk: 0.45, L: SEG([0, 0.9], [0, 0.9]), R: SEG([0, 0.9], [0, 0.9], [15, 0.3], [15, 0.3]) },
   { id: "bisagra1-der", label: "Bisagra a una pierna, apoyo DERECHO", group: "mono", side: 1, trunk: 0.45, R: SEG([0, 0.9], [0, 0.9]), L: SEG([0, 0.9], [0, 0.9], [15, 0.3], [15, 0.3]) },
 ];
+// Ficha de referencia: dibujo de cada postura (de frente o de perfil) en una caja de 100 x 130 y un consejo corto.
+// Cada figura: cabeza [x, y] y líneas (listas de puntos). "hi" = segmentos resaltados (lo que más importa).
+const FRONT_LEGS = [[[43, 70], [42, 97], [42, 124]], [[57, 70], [58, 97], [58, 124]]];
+const FRONT_BODY = [[[38, 32], [62, 32]], [[50, 30], [50, 70]], [[43, 70], [57, 70]]];
+const MIRROR_FIG = {
+  Y: { view: "De frente", cue: "Brazos arriba en diagonal, como una Y", head: [50, 18],
+    lines: [...FRONT_BODY, ...FRONT_LEGS], hi: [[[38, 32], [29, 18], [20, 4]], [[62, 32], [71, 18], [80, 4]]] },
+  T: { view: "De frente", cue: "Brazos en cruz, a la altura de los hombros", head: [50, 18],
+    lines: [...FRONT_BODY, ...FRONT_LEGS], hi: [[[38, 32], [22, 32], [6, 32]], [[62, 32], [78, 32], [94, 32]]] },
+  W: { view: "De frente", cue: "Codos abajo y hacia fuera, manos arriba, junta las escápulas", head: [50, 18],
+    lines: [...FRONT_BODY, ...FRONT_LEGS], hi: [[[38, 32], [26, 48], [18, 22]], [[62, 32], [74, 48], [82, 22]]] },
+  zancada: { view: "De perfil", cue: "Paso largo, rodilla de atrás cerca del suelo, tronco recto", head: [52, 38],
+    lines: [[[52, 50], [52, 88]], [[52, 53], [53, 70], [55, 84]]], hi: [[[52, 88], [74, 92], [74, 124]], [[52, 88], [36, 117], [14, 122]]] },
+  bisagra: { view: "De perfil", cue: "Cadera atrás, espalda recta, rodillas un poco flexionadas", head: [88, 42],
+    lines: [[[76, 51], [76, 67], [77, 83]], [[40, 70], [46, 97], [42, 124]]], hi: [[[40, 70], [78, 48]]] },
+  bisagra1: { view: "De perfil", cue: "Tronco adelante y pierna libre estirada atrás, en línea con la espalda", head: [90, 52],
+    lines: [[[78, 59], [78, 75], [79, 90]], [[44, 68], [47, 96], [44, 124]]], hi: [[[44, 68], [80, 56]], [[44, 68], [22, 66], [2, 64]]] },
+  rodilla: { view: "De perfil", cue: "Muslo a la altura de la cadera y brazos en cruz", head: [50, 18],
+    lines: [[[50, 30], [50, 70]], [[50, 70], [50, 97], [50, 124]]], hi: [[[50, 70], [74, 70], [74, 97]]] },
+};
+const figKey = (id) => (MIRROR_FIG[id] ? id : id.replace(/-(izq|der)$/, ""));
+function poseCard(pz, next = false) {
+  const el = $("pose-card");
+  if (!pz) { el.hidden = true; return; }
+  const f = MIRROR_FIG[figKey(pz.id)];
+  const path = (pts) => `<polyline points="${pts.map((p) => p.join(",")).join(" ")}"/>`;
+  el.innerHTML = `<svg viewBox="-4 -6 108 138" aria-hidden="true">
+      <line x1="-4" y1="126" x2="104" y2="126" class="floor"/>
+      <g class="base">${f.lines.map(path).join("")}</g>
+      <g class="hi">${f.hi.map(path).join("")}</g>
+      <circle cx="${f.head[0]}" cy="${f.head[1]}" r="9"/>
+    </svg>
+    <div><small>${next ? "Siguiente" : f.view}</small><b>${esc(pz.label)}</b><span>${esc(f.cue)}</span></div>`;
+  el.classList.toggle("next", next);
+  el.hidden = false;
+}
+
 const MIRROR_GROUPS = { all: ["upper", "lower", "mono"], upper: ["upper"], lower: ["lower", "mono"], mono: ["mono"] };
 // puntos que se comparan: [lado, articulación del objetivo, landmark]
 const MIRROR_PTS = [["R", "sh", 12], ["L", "sh", 11], ["R", "el", 14], ["L", "el", 13], ["R", "wr", 16], ["L", "wr", 15],
@@ -490,7 +527,7 @@ const equilibrio = {
       Object.assign(g.acc, { rN: 0, rOk: 0, rT: 0, rMax: g.lvl, rHand: 0, rFoot: 0 });
       g.reach = null; g.nextReach = now() + 1200;
     }
-    if (g.cfg.dual === "mirror") Object.assign(g, { mpose: null, mNext: now() + 600, mHip: null, mSim: null, mTgt: null, mMsg: null });
+    if (g.cfg.dual === "mirror") Object.assign(g, { mpose: null, mNext: now() + 2000, mUpcoming: null, mHip: null, mSim: null, mTgt: null, mMsg: null });
   },
   // ---- alcances sobre la pierna de apoyo (dificultad progresiva por niveles 1-6) ----
   spawnReach(g, t) {
@@ -618,11 +655,17 @@ const equilibrio = {
     const n = equilibrio.mirrorTarget(g, { R: ARMS_DOWN, L: ARMS_DOWN }, h);
     return MIRROR_PTS.map(([k, j]) => 1 + 3 * Math.min(1, dist(a[k][j], n[k][j]) / g.mref.trunk));
   },
-  startMirror(g, t) {
+  pickMirror(g) {
     const groups = MIRROR_GROUPS[g.cfg.mirror] || MIRROR_GROUPS.all;
     const pool = MIRROR_POSES.filter((p) => groups.includes(p.group) && p.id !== g.mPrev);
     const pz = pick(pool.length ? pool : MIRROR_POSES);
     g.mPrev = pz.id;
+    return pz;
+  },
+  startMirror(g, t) {
+    const pz = g.mUpcoming || equilibrio.pickMirror(g);
+    g.mUpcoming = null;
+    poseCard(pz);
     Object.assign(g, { mpose: pz, mW: equilibrio.mirrorWeights(g, pz), mSim: null, mTgt: null,
       m: { t0: t, hold: 0, best: 0, simSum: 0, simN: 0, matchT: null, inPose: false, breaks: 0 } });
     beep(980, 80);
@@ -634,10 +677,12 @@ const equilibrio = {
     flash(ok ? "#38a16966" : "#e53e3e55", true); setTimeout(hideStim, 250);
     beep(ok ? 1200 : 220, ok ? 90 : 200);
     g.mMsg = { txt: ok ? "¡Conseguido!" : "Siguiente postura", until: t + 1300, ok };
-    Object.assign(g, { mpose: null, mTgt: null, mNext: t + 1500 });
+    Object.assign(g, { mpose: null, mTgt: null, mNext: t + 2500 });
+    g.mUpcoming = equilibrio.pickMirror(g); poseCard(g.mUpcoming, true);
   },
   updateMirror(g, t, pose) {
-    if (t >= g.setEnd) return endSet(); // la postura a medias no se cuenta
+    if (t >= g.setEnd) { poseCard(null); return endSet(); }
+    if (!g.mpose && !g.mUpcoming) { g.mUpcoming = equilibrio.pickMirror(g); poseCard(g.mUpcoming, true); } // la postura a medias no se cuenta
     const c = g.cfg, dt = Math.min(100, t - g.lastT); g.lastT = t;
     if (!g.mpose) { if (t >= g.mNext) equilibrio.startMirror(g, t); }
     else {
@@ -672,11 +717,17 @@ const equilibrio = {
       const inP = g.mSim >= c.match, col = inP ? "#38a169" : "#22d3ee";
       const seg = (a, b) => { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
       const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-      ctx.save(); ctx.globalAlpha = 0.55; ctx.lineCap = "round"; ctx.lineJoin = "round";
-      ctx.strokeStyle = col; ctx.lineWidth = Math.max(14, R.trunk * 0.16);
-      seg(tg.R.sh, tg.L.sh); seg(tg.R.hp, tg.L.hp); seg(mid(tg.R.sh, tg.L.sh), mid(tg.R.hp, tg.L.hp));
-      for (const k of ["R", "L"]) { const s = tg[k]; seg(s.sh, s.el); seg(s.el, s.wr); seg(s.hp, s.kn); seg(s.kn, s.an); }
-      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(tg.head.x, tg.head.y, R.trunk * 0.2, 0, Math.PI * 2); ctx.fill();
+      // silueta con cuerpo: tronco relleno, miembros gruesos, contorno oscuro y blanco para que destaque sobre la cámara
+      const w = Math.max(16, R.trunk * 0.2), hr = R.trunk * 0.22;
+      const limbs = () => { for (const k of ["R", "L"]) { const s = tg[k]; seg(s.sh, s.el); seg(s.el, s.wr); seg(s.hp, s.kn); seg(s.kn, s.an); } };
+      const torso = () => { ctx.beginPath(); ctx.moveTo(tg.R.sh.x, tg.R.sh.y); ctx.lineTo(tg.L.sh.x, tg.L.sh.y); ctx.lineTo(tg.L.hp.x, tg.L.hp.y); ctx.lineTo(tg.R.hp.x, tg.R.hp.y); ctx.closePath(); };
+      const head = () => { ctx.beginPath(); ctx.arc(tg.head.x, tg.head.y, hr, 0, Math.PI * 2); };
+      ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+      for (const [stroke, extra, alpha] of [["#0b0820", 12, 0.55], ["#ffffff", 6, 0.95], [col, 0, 0.8]]) {
+        ctx.globalAlpha = alpha; ctx.strokeStyle = stroke; ctx.lineWidth = w + extra;
+        limbs(); torso(); ctx.stroke(); head(); ctx.stroke();
+      }
+      ctx.globalAlpha = 0.8; ctx.fillStyle = col; torso(); ctx.fill(); head(); ctx.fill();
       ctx.restore();
       // articulaciones: verde si coinciden, rojo si no
       MIRROR_PTS.forEach(([k, j], i) => {
@@ -1631,7 +1682,7 @@ async function startGame(cfg) {
   show("s-play");
   $("s-play").classList.toggle("mirror-view", !!def.mirrorView);
   $("s-play").classList.toggle("white-bg", !!def.whiteBg && !cfg.skeleton);
-  hideStim(); say("Preparando…", "Cargando detección y cámara");
+  hideStim(); poseCard(null); say("Preparando…", "Cargando detección y cámara");
   setStatus("Cargando…"); hud.set.textContent = hud.time.textContent = hud.score.textContent = "";
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
@@ -1679,6 +1730,7 @@ function endGame(aborted = false) {
   if (!game || game.phase === "done") return;
   if (aborted) game.def.onAbort?.(game);
   game.phase = "done";
+  poseCard(null);
   stopCamera(); hideStim(); say("");
   try { wakeLock?.release(); } catch {}
   const session = buildSession(game, aborted);
