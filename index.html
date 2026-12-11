@@ -30,10 +30,11 @@
   <div class="cards">
     <button class="card" data-game="lateral"><span class="ic">⚡</span><strong>Reacción lateral</strong><span>Reacción · Tren inf.</span></button>
     <button class="card" data-game="dianas"><span class="ic">🎯</span><strong>Dianas</strong><span>Alcance · Manos o pies</span></button>
-    <button class="card" data-game="equilibrio"><span class="ic">🧘</span><strong>Equilibrio</strong><span>Control postural</span></button>
+    <button class="card" data-game="equilibrio"><span class="ic">🧘</span><strong>Equilibrio</strong><span>Control postural · Espejo</span></button>
     <button class="card" data-game="saltos"><span class="ic">🦘</span><strong>Aterrizaje suave</strong><span>Saltos · Simetría</span></button>
     <button class="card" data-game="esquiva"><span class="ic">🏃</span><strong>Esquiva</strong><span>Agilidad · Reacción</span></button>
     <button class="card" data-game="conos"><span class="ic">🚦</span><strong>Conos de colores</strong><span>Reacción multidireccional</span></button>
+    <button class="card" data-game="tempo"><span class="ic">🏋️</span><strong>Sentadilla con tempo</strong><span>Fuerza · Control · Ritmo</span></button>
   </div>
 
   <h3 class="sec">Evaluación y datos</h3>
@@ -127,7 +128,7 @@
 
     <!-- Equilibrio -->
     <fieldset data-game="equilibrio">
-      <label>Postura
+      <label data-eq="zone">Postura
         <select name="ePosture">
           <option value="bi">Bipodal</option>
           <option value="mono-alt">Monopodal alternando pierna por serie</option>
@@ -136,12 +137,27 @@
           <option value="squat">Sentadilla isométrica</option>
         </select>
       </label>
-      <label>Zona objetivo
+      <label data-eq="zone">Zona objetivo
         <select name="eZone"><option value="0.35">Amplia</option><option value="0.22" selected>Media</option><option value="0.12">Estrecha</option></select>
       </label>
       <label>Tarea
-        <select name="eDual"><option value="none">Solo mantener la posición</option><option value="arms">Levantar brazo según color (azul = izq., amarillo = der.)</option><option value="reach">Alcances con manos y pie libre (dificultad progresiva)</option></select>
+        <select name="eDual"><option value="none">Solo mantener la posición</option><option value="arms">Levantar brazo según color (azul = izq., amarillo = der.)</option><option value="reach">Alcances con manos y pie libre (dificultad progresiva)</option><option value="mirror">Espejo de posturas (imitar la silueta y sostenerla)</option></select>
       </label>
+      <label data-eq="mirror">Posturas
+        <select name="eMirror">
+          <option value="all">Todas</option>
+          <option value="upper">Brazos (Y, T, W)</option>
+          <option value="lower">Piernas (zancada, bisagra, a una pierna)</option>
+          <option value="mono">Solo a una pierna</option>
+        </select>
+      </label>
+      <div class="row" data-eq="mirror">
+        <label>Sostener cada postura (s)<input type="number" name="eHold" min="2" max="30" value="5"></label>
+        <label>Exigencia
+          <select name="eMatch"><option value="65">Baja (65 %)</option><option value="75" selected>Media (75 %)</option><option value="85">Alta (85 %)</option></select>
+        </label>
+      </div>
+      <p class="hint" data-eq="mirror">Aparece una silueta encima del atleta: tiene que imitarla y sostenerla. Verde = postura conseguida. Los puntos rojos marcan lo que hay que corregir.</p>
     </fieldset>
 
     <!-- Aterrizaje suave -->
@@ -198,6 +214,32 @@
       </div>
       <label>Tiempo que se ve el color en modo solo pantalla (s)<input type="number" name="cShowTime" min="0.3" max="10" step="0.1" value="1.5"></label>
       <label class="check"><input type="checkbox" name="cCheckDir" checked> Comprobar que va al cono correcto</label>
+    </fieldset>
+
+    <!-- Sentadilla con tempo -->
+    <fieldset data-game="tempo">
+      <label>Postura
+        <select name="sqPosture">
+          <option value="bi">Bipodal</option>
+          <option value="mono-alt">A una pierna, alternando por serie</option>
+          <option value="mono-izq">A una pierna: izquierda</option>
+          <option value="mono-der">A una pierna: derecha</option>
+        </select>
+      </label>
+      <label>Profundidad objetivo
+        <select name="sqDepth">
+          <option value="40">Cuarto de sentadilla</option>
+          <option value="70" selected>Media sentadilla</option>
+          <option value="100">Paralela (cadera a la altura de la rodilla)</option>
+        </select>
+      </label>
+      <p class="hint">Tempo en segundos: bajar · pausa abajo · subir (por ejemplo 3-1-1).</p>
+      <div class="row">
+        <label>Bajar (s)<input type="number" name="sqEcc" min="0.5" max="10" step="0.5" value="3"></label>
+        <label>Pausa abajo (s)<input type="number" name="sqPause" min="0" max="10" step="0.5" value="1"></label>
+        <label>Subir (s)<input type="number" name="sqCon" min="0.5" max="10" step="0.5" value="1"></label>
+        <label>Pausa arriba (s)<input type="number" name="sqTop" min="0.5" max="10" step="0.5" value="1.5"></label>
+      </div>
     </fieldset>
 
     <div class="row">
@@ -298,7 +340,7 @@
   <header class="bar"><button class="back" data-go="s-home">‹ Inicio</button><h2>Historial</h2></header>
   <div class="row form">
     <label>Jugador<select id="hist-player"></select></label>
-    <label>Juego<select id="hist-game"><option value="">Todos</option><option value="lateral">Reacción lateral</option><option value="dianas">Dianas</option><option value="equilibrio">Equilibrio</option><option value="saltos">Aterrizaje suave</option><option value="esquiva">Esquiva</option><option value="conos">Conos de colores</option><option value="eval">Evaluación de salto</option></select></label>
+    <label>Juego<select id="hist-game"><option value="">Todos</option><option value="lateral">Reacción lateral</option><option value="dianas">Dianas</option><option value="equilibrio">Equilibrio</option><option value="saltos">Aterrizaje suave</option><option value="esquiva">Esquiva</option><option value="conos">Conos de colores</option><option value="tempo">Sentadilla con tempo</option><option value="eval">Evaluación de salto</option></select></label>
   </div>
   <div id="history"></div>
   <div class="actions">
