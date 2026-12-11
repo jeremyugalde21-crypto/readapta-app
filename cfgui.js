@@ -6,7 +6,7 @@
 const SVGNS = "http://www.w3.org/2000/svg";
 
 // ---------- Identidad de cada juego ----------
-const LOOK = {
+export const LOOK = {
   lateral:    { g: ["#ff7a18", "#ff3d77"], ic: "⚡", tag: "Reacciona al estímulo y desplázate al lado correcto lo más rápido posible.", chips: ["Reacción", "Tren inferior", "Cambio de dirección"] },
   dianas:     { g: ["#00c6ff", "#0062ff"], ic: "🎯", tag: "Toca las dianas que aparecen alrededor con la mano o el pie.", chips: ["Alcance", "Coordinación", "Manos o pies"] },
   equilibrio: { g: ["#10b981", "#0891b2"], ic: "🧘", tag: "Mantén el centro del cuerpo dentro de la zona o imita la silueta.", chips: ["Control postural", "Propiocepción", "Espejo"] },

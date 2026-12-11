@@ -1,7 +1,7 @@
 // ReadAPP: Historial visual.
 // Cabecera con resumen, filtros en chips (jugador y juego), gráfico de evolución, comparación izquierda/derecha
 // y tarjetas por sesión con el color de cada juego.
-import { LOOK } from "./cfgui.js?v=preview-3";
+import { LOOK } from "./cfgui.js?v=2026-12-11h";
 
 const LOOK_H = { ...LOOK, eval: { g: ["#c6ff3d", "#14b8a6"], ic: "🦘", dark: true } };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

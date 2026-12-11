@@ -3,7 +3,8 @@
 // Tests: Evaluación de salto (vídeo) y Y-Balance (cámara en directo).
 import { PoseLandmarker, FilesetResolver, DrawingUtils }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
-import { initCfgUI } from "./cfgui.js?v=2026-12-11g";
+import { initCfgUI } from "./cfgui.js?v=2026-12-11h";
+import { initHistory } from "./histui.js?v=2026-12-11h";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "readapta.sessions.v1";
@@ -2156,29 +2157,12 @@ function renderResults(s) {
 }
 
 // ---------- Historial ----------
+// Historial visual (histui.js)
+let histUI = null;
 function renderHistory() {
-  const all = loadSessions();
-  const names = [...new Set(all.map((s) => s.player))].sort();
-  const sel = $("hist-player"), cur = sel.value, gsel = $("hist-game").value;
-  sel.innerHTML = `<option value="">Todos</option>` + names.map((n) => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("");
-  const rows = all.filter((s) => (!sel.value || s.player === sel.value) && (!gsel || s.game === gsel) && GAMES[s.game]).sort((a, b) => b.id - a.id);
-  if (!rows.length) { $("history").innerHTML = `<p class="empty">Aún no hay sesiones guardadas.</p>`; return; }
-  $("history").innerHTML = `<div class="overflow"><table>
-    <tr><th>Fecha</th><th>Jugador</th><th>Juego</th><th>Resultado</th><th>Lados</th><th>Asim.</th><th></th></tr>
-    ${rows.map((s) => { const d = GAMES[s.game], m = s.summary, a = d.asym(m, s.injured); return `<tr>
-      <td>${d.results ? `<button class="link" data-open="${s.id}">${new Date(s.date).toLocaleDateString("es")}</button>` : new Date(s.date).toLocaleDateString("es")}</td><td>${esc(s.player)}</td><td>${d.name}</td>
-      <td>${d.histMain(m)}</td><td>${d.histDetail(m)}</td><td>${a ? a.txt : "–"}</td>
-      <td><button class="del" data-del="${s.id}" title="Borrar">×</button></td></tr>`; }).join("")}
-  </table></div>`;
+  histUI ||= initHistory({ GAMES, loadSessions, saveSessions, openSession: (s) => { lastSession = s; renderResults(s); show("s-results"); } });
+  histUI.render();
 }
-$("hist-player").addEventListener("change", renderHistory);
-$("hist-game").addEventListener("change", renderHistory);
-$("history").addEventListener("click", (e) => {
-  const op = e.target.closest("[data-open]")?.dataset.open;
-  if (op) { const s = loadSessions().find((x) => String(x.id) === op); if (s) { lastSession = s; renderResults(s); show("s-results"); } return; }
-  const id = e.target.closest("[data-del]")?.dataset.del;
-  if (id && confirm("¿Borrar esta sesión?")) { saveSessions(loadSessions().filter((s) => String(s.id) !== id)); renderHistory(); }
-});
 $("btn-csv").onclick = () => {
   const sessions = loadSessions().filter((s) => GAMES[s.game]);
   const keys = [...new Set(sessions.flatMap((s) => Object.keys(s.summary).filter((k) => typeof s.summary[k] !== "object")))];
