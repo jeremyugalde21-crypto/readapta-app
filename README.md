@@ -14,7 +14,7 @@ Juegos interactivos para readaptación deportiva. La cámara del móvil o tablet
 
 ## Inicio
 
-La pantalla de inicio tiene dos espacios: **Juegos** (los 7 juegos con cámara) y **Tests** (Evaluación de salto y Y-Balance), además del Historial.
+La pantalla de inicio tiene tres espacios: **Juegos** (los 7 juegos con cámara), **Tests** (Evaluación de salto y Y-Balance) y **Realidad Virtual** (próximamente), además del Historial.
 
 ## Y-Balance test
 
