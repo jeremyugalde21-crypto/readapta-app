@@ -26,7 +26,21 @@
     </div>
   </header>
 
-  <h3 class="sec">Juegos</h3>
+  <div class="hub">
+    <button class="hub-card games" data-go="s-games"><span class="ic">🎮</span><strong>Juegos</strong><span>Readaptación interactiva con cámara</span></button>
+    <button class="hub-card tests" data-go="s-tests"><span class="ic">📊</span><strong>Tests</strong><span>Salto · Y-Balance</span></button>
+  </div>
+  <div class="rows">
+    <button class="row" data-go="s-history"><span class="ic">🗂️</span><span class="tx"><strong>Historial</strong><span>Resultados por jugador</span></span><span class="go">›</span></button>
+  </div>
+
+  <p class="tip">📐 Trípode a 2,5–3 m, altura de cadera, cuerpo entero visible</p>
+  <footer class="firma-pie">By Jeremy Ugalde · Performance Coach</footer>
+</section>
+
+<!-- JUEGOS -->
+<section id="s-games" class="screen" hidden>
+  <header class="bar"><button class="back" data-go="s-home">‹ Inicio</button><h2>Juegos</h2></header>
   <div class="cards">
     <button class="card" data-game="lateral"><span class="ic">⚡</span><strong>Reacción lateral</strong><span>Reacción · Tren inf.</span></button>
     <button class="card" data-game="dianas"><span class="ic">🎯</span><strong>Dianas</strong><span>Alcance · Manos o pies</span></button>
@@ -36,28 +50,30 @@
     <button class="card" data-game="conos"><span class="ic">🚦</span><strong>Conos de colores</strong><span>Reacción multidireccional</span></button>
     <button class="card" data-game="tempo"><span class="ic">🏋️</span><strong>Sentadilla con tempo</strong><span>Fuerza · Control · Ritmo</span></button>
   </div>
-
-  <h3 class="sec">Evaluación y datos</h3>
-  <div class="rows">
-    <button class="row eval" data-go="s-eval"><span class="ic">📊</span><span class="tx"><strong>Evaluación de salto</strong><span>CMJ, SJ, drop jump · Altura, RSI, LSI</span></span><span class="go">›</span></button>
-    <button class="row" data-go="s-history"><span class="ic">🗂️</span><span class="tx"><strong>Historial</strong><span>Resultados por jugador</span></span><span class="go">›</span></button>
-  </div>
-
   <p class="tip">📐 Trípode a 2,5–3 m, altura de cadera, cuerpo entero visible</p>
-  <footer class="firma-pie">By Jeremy Ugalde · Performance Coach</footer>
+</section>
+
+<!-- TESTS -->
+<section id="s-tests" class="screen" hidden>
+  <header class="bar"><button class="back" data-go="s-home">‹ Inicio</button><h2>Tests</h2></header>
+  <div class="rows">
+    <button class="row eval" data-go="s-eval"><span class="ic">🦘</span><span class="tx"><strong>Evaluación de salto</strong><span>CMJ, SJ, drop jump · Altura, RSI, LSI · vídeo a cámara lenta</span></span><span class="go">›</span></button>
+    <button class="row yb" data-game="ybalance"><span class="ic">🧭</span><span class="tx"><strong>Y-Balance test</strong><span>Alcance anterior, posteromedial y posterolateral · Compuesto y asimetría</span></span><span class="go">›</span></button>
+  </div>
+  <p class="tip">Los resultados de los tests se guardan en el Historial y se exportan a CSV.</p>
 </section>
 
 <!-- CONFIGURACIÓN -->
 <section id="s-config" class="screen" hidden>
-  <header class="bar"><button class="back" data-go="s-home">‹ Inicio</button><h2 id="cfg-title"></h2></header>
+  <header class="bar"><button class="back" id="cfg-back" data-go="s-games">‹ Volver</button><h2 id="cfg-title"></h2></header>
   <form id="cfg" class="form">
     <label>Jugador<input name="player" list="players" placeholder="Nombre" required autocomplete="off"></label>
     <datalist id="players"></datalist>
     <label>Lado lesionado
       <select name="injured"><option value="">Ninguno / no aplica</option><option value="izq">Izquierdo</option><option value="der">Derecho</option></select>
     </label>
-    <label>Preset<select name="preset"></select></label>
-    <div class="row">
+    <label id="cfg-preset">Preset<select name="preset"></select></label>
+    <div class="row" id="cfg-common">
       <label><span id="lbl-duration">Duración serie (s)</span><input type="number" name="duration" min="10" max="180" value="30"></label>
       <label>Series<input type="number" name="sets" min="1" max="10" value="3"></label>
       <label>Descanso (s)<input type="number" name="rest" min="10" max="300" value="45"></label>
@@ -242,6 +258,29 @@
       </div>
     </fieldset>
 
+    <!-- Y-Balance -->
+    <fieldset data-game="ybalance">
+      <div class="yb-setup">
+        <div id="yb-diagram"></div>
+        <div class="hint">
+          <p><b>Montaje:</b> cinta en el suelo en forma de Y, marcada en cm. El dedo gordo del pie de apoyo va en el centro.</p>
+          <p><b>Cámara:</b> siempre en ángulo recto con la cinta que se mide. ① de lado para la anterior, ② delante a la izquierda (45°) y ③ delante a la derecha (45°) para las posteriores. Con las dos piernas solo se mueve dos veces.</p>
+          <p>Apoyo derecho: posteromedial = atrás-izquierda, posterolateral = atrás-derecha. Al revés con el apoyo izquierdo.</p>
+        </div>
+      </div>
+      <label>Pierna de apoyo
+        <select name="ybLegs"><option value="both">Ambas (recomendado)</option><option value="izq">Solo izquierda</option><option value="der">Solo derecha</option></select>
+      </label>
+      <div class="row">
+        <label>Longitud de pierna (cm, opcional)<input type="number" name="ybLeg" min="40" max="130" step="0.5" placeholder="EIAS a maléolo"></label>
+        <label>Intentos válidos por dirección<input type="number" name="ybValid" min="1" max="5" value="3"></label>
+        <label>Máximo de intentos por dirección<input type="number" name="ybMax" min="1" max="10" value="6"></label>
+      </div>
+      <p class="hint">Con la longitud de pierna la app da también los cm. Sin ella, todo sale en % de la longitud de pierna que mide la cámara.</p>
+      <label class="check"><input type="checkbox" name="ybTouch" checked> No vale si apoya el pie libre</label>
+      <label class="check"><input type="checkbox" name="ybHeel" checked> No vale si levanta el talón de apoyo</label>
+    </fieldset>
+
     <div class="row">
       <label class="check"><input type="checkbox" name="sound" checked> Sonido</label>
       <label class="check"><input type="checkbox" name="skeleton"> Mostrar esqueleto</label>
@@ -268,6 +307,7 @@
     <span id="hud-score" class="pill"></span>
   </div>
   <div class="play-controls">
+    <button id="btn-next" class="primary" hidden>Listo, cámara colocada</button>
     <button id="btn-stop" class="ghost">Terminar</button>
   </div>
 </section>
@@ -284,7 +324,7 @@
 
 <!-- EVALUACIÓN DE SALTO -->
 <section id="s-eval" class="screen" hidden>
-  <header class="bar"><button class="back" data-go="s-home">‹ Inicio</button><h2>Evaluación de salto</h2></header>
+  <header class="bar"><button class="back" data-go="s-tests">‹ Tests</button><h2>Evaluación de salto</h2></header>
   <form id="ev-form" class="form">
     <label>Jugador<input name="player" list="players" placeholder="Nombre" required autocomplete="off"></label>
     <label>Lado lesionado
@@ -340,7 +380,7 @@
   <header class="bar"><button class="back" data-go="s-home">‹ Inicio</button><h2>Historial</h2></header>
   <div class="row form">
     <label>Jugador<select id="hist-player"></select></label>
-    <label>Juego<select id="hist-game"><option value="">Todos</option><option value="lateral">Reacción lateral</option><option value="dianas">Dianas</option><option value="equilibrio">Equilibrio</option><option value="saltos">Aterrizaje suave</option><option value="esquiva">Esquiva</option><option value="conos">Conos de colores</option><option value="tempo">Sentadilla con tempo</option><option value="eval">Evaluación de salto</option></select></label>
+    <label>Juego<select id="hist-game"><option value="">Todos</option><option value="lateral">Reacción lateral</option><option value="dianas">Dianas</option><option value="equilibrio">Equilibrio</option><option value="saltos">Aterrizaje suave</option><option value="esquiva">Esquiva</option><option value="conos">Conos de colores</option><option value="tempo">Sentadilla con tempo</option><option value="eval">Evaluación de salto</option><option value="ybalance">Y-Balance test</option></select></label>
   </div>
   <div id="history"></div>
   <div class="actions">

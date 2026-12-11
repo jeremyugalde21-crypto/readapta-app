@@ -12,6 +12,14 @@ Juegos interactivos para readaptación deportiva. La cámara del móvil o tablet
 - **Conos de colores**: la pantalla en blanco cambia a azul, amarillo, verde o rojo y el atleta va al cono de ese color (en cruz: izquierda, derecha, adelante, atrás) y vuelve al centro. Mide reacción, dirección correcta e ida y vuelta. Modo solo pantalla sin cámara.
 - **Sentadilla con tempo**: el atleta sigue un ritmo configurable (bajar · pausa abajo · subir, por ejemplo 3-1-1) marcado en pantalla con una guía y pitidos. Bipodal o a una pierna. Mide por repetición la profundidad (100 % = cadera a la altura de la rodilla), el tiempo real de cada fase frente al pedido, la rodilla hacia dentro y el desplazamiento lateral de la cadera; simetría de profundidad entre piernas.
 
+## Inicio
+
+La pantalla de inicio tiene dos espacios: **Juegos** (los 7 juegos con cámara) y **Tests** (Evaluación de salto y Y-Balance), además del Historial.
+
+## Y-Balance test
+
+Alcance sobre una pierna en las direcciones anterior, posteromedial y posterolateral, con la cámara en directo. La cámara va siempre en ángulo recto con la cinta que se mide (de lado para la anterior, delante-izquierda y delante-derecha a 45° para las posteriores); la app indica dónde colocarla en cada momento y con las dos piernas solo se mueve dos veces. Calibra la longitud de pierna (cadera-tobillo) desde la pose, mide el alcance de punta a punta de los pies en % de la longitud de pierna (y en cm si se escribe la longitud real), anula los intentos en que se apoya el pie libre, se levanta el talón de apoyo o se mueve el pie de apoyo, y registra valgo de rodilla, caída de la pelvis y flexión de tronco. Resultado: mejor de los intentos válidos por dirección, compuesto, asimetría entre piernas (aviso con 4 cm o más en anterior), comparación con la evaluación anterior y campos para anotar los cm medidos con la cinta. Los intentos se pueden anular o validar a mano en los resultados.
+
 ## Evaluación de salto
 
 CMJ, SJ, CMJ a una pierna y drop jump a partir de un vídeo a cámara lenta (240 fps recomendado). La app propone el despegue y el aterrizaje con detección de pose y el evaluador los ajusta fotograma a fotograma. Altura por tiempo de vuelo (g·t²/8), RSI y LSI entre piernas. Pendiente de validación frente a plataformas de fuerza.
