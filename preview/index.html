@@ -12,13 +12,13 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>ReadAPP (vista previa)</title>
-<link rel="stylesheet" href="styles.css?v=2026-12-11e">
+<link rel="stylesheet" href="styles.css?v=preview-2">
 <script>
 // Comprobación de versión: si el servidor tiene una versión más nueva que esta página (iPhone/iPad guardan
 // la app en caché, sobre todo desde la pantalla de inicio), recarga con ?v= para saltarse la caché.
 // Al publicar: cambiar la versión aquí, en version.json y en los ?v= de app.js y styles.css.
 (function () {
-  var V = "preview-1";
+  var V = "preview-2";
   function check() {
     var home = document.getElementById("s-home");
     if (home && home.hidden) return; // no recargar en mitad de un juego
@@ -100,7 +100,7 @@
 <section id="s-config" class="screen cfg-screen" hidden>
   <div class="cfg-hero" id="cfg-hero">
     <div class="hero-top"><button type="button" class="back hero-back" id="cfg-back" data-go="s-games">‹ Volver</button><span class="hero-badge" id="cfg-badge"></span></div>
-    <div class="hero-stage"><svg id="hero-svg" viewBox="0 0 320 180" aria-hidden="true"></svg></div>
+    <div class="hero-stage"><svg id="hero-svg" viewBox="0 -34 320 214" aria-hidden="true"></svg></div>
     <div class="hero-txt">
       <h2 id="cfg-title"></h2>
       <p id="cfg-tag"></p>
@@ -449,6 +449,6 @@
   </div>
 </section>
 
-<script type="module" src="app.js?v=2026-12-11e"></script>
+<script type="module" src="app.js?v=preview-2"></script>
 </body>
 </html>

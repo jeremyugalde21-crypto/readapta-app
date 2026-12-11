@@ -368,3 +368,4 @@ input.switch:checked::after { transform: translateX(20px); }
   .cfg-go { margin-bottom: 0; border-radius: 20px; border: 1px solid var(--line); bottom: 12px; margin-left: 0; margin-right: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .cfg-hero, .cfg-sec, .cfg-hero::before { animation: none; } }
+#hero-svg .fig.ghost { stroke-width: 13; filter: none; }
