@@ -3,6 +3,7 @@
 // Tests: Evaluación de salto (vídeo) y Y-Balance (cámara en directo).
 import { PoseLandmarker, FilesetResolver, DrawingUtils }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+import { initCfgUI } from "./cfgui.js?v=2026-12-11g";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "readapta.sessions.v1";
@@ -1626,6 +1627,7 @@ function timeAsym(l, r, inj) {
 
 // ---------- Configuración ----------
 const form = $("cfg");
+const cfgUI = initCfgUI(form);
 let currentGame = "lateral";
 function openConfig(key) {
   currentGame = key;
@@ -1652,6 +1654,7 @@ function openConfig(key) {
   if (!(+form.duration.value >= mn && +form.duration.value <= mx)) form.duration.value = Object.values(def.presets)[0].duration;
   eqToggle();
   ybFillLeg();
+  cfgUI.open(key);
   show("s-config");
 }
 // Equilibrio: el modo Espejo de posturas usa sus propias opciones
@@ -1664,6 +1667,7 @@ form.preset.addEventListener("change", () => {
   const p = GAMES[currentGame].presets[form.preset.value];
   if (p) for (const [k, v] of Object.entries(p)) if (form.elements[k]) form.elements[k].value = v;
   eqToggle();
+  cfgUI.refresh();
 });
 form.addEventListener("input", (e) => { if (!["preset", "player", "injured", "sound", "skeleton", "camera"].includes(e.target.name)) form.preset.value = ""; });
 form.addEventListener("submit", (e) => {
