@@ -3,8 +3,8 @@
 // Tests: Evaluación de salto (vídeo) y Y-Balance (cámara en directo).
 import { PoseLandmarker, FilesetResolver, DrawingUtils }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
-import { initCfgUI } from "./cfgui.js?v=2026-12-11h";
-import { initHistory } from "./histui.js?v=2026-12-11h";
+import { initCfgUI } from "./cfgui.js?v=2026-12-12a";
+import { initHistory } from "./histui.js?v=2026-12-12a";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "readapta.sessions.v1";
@@ -2192,12 +2192,21 @@ GAMES.eval = evalJump;
 const ev = {
   form: $("ev-form"), work: $("ev-work"), video: $("ev-video"), canvas: $("ev-canvas"),
   slider: $("ev-slider"), frameEl: $("ev-frame"), statusEl: $("ev-status"),
-  fileFps: 30, n: 0, i: 0, marks: {}, url: null, ts: 0, floor: null,
+  fileFps: 30, times: [], n: 0, i: 0, marks: {}, url: null, ts: 0, floor: null, exact: false,
 };
 const evCfg = () => {
   const f = new FormData(ev.form);
-  return { player: (f.get("player") || "").trim(), injured: f.get("injured"), test: f.get("test"), side: f.get("side"), box: +f.get("box"), fps: +f.get("fps") };
+  return { player: (f.get("player") || "").trim(), injured: f.get("injured"), test: f.get("test"), side: f.get("side"), box: +f.get("box"), fps: f.get("fps") };
 };
+// Cuántas veces está ralentizado el vídeo respecto a la realidad.
+// - Si el archivo trae ≥ 90 fotogramas por segundo, son fotogramas reales (vídeo original de alta velocidad
+//   reproducido a velocidad real): no hay ralentización, el tiempo del vídeo ya es el tiempo real.
+// - Si el archivo es de 24–60 fps pero se grabó a cámara lenta, el iPhone lo exporta reproduciéndose a
+//   ~30 fps: 240 fps → 8 veces más lento, 120 fps → 4 veces.
+function evSlow(c = evCfg()) {
+  if (ev.fileFps >= 90 || c.fps === "normal") return 1;
+  return (+c.fps || 240) / 30;
+}
 function evToggleFields() {
   const t = ev.form.test.value;
   ev.form.querySelectorAll("[data-ev]").forEach((el) => (el.hidden = el.dataset.ev !== t));
@@ -2205,8 +2214,20 @@ function evToggleFields() {
   evRender();
 }
 ev.form.test.addEventListener("change", evToggleFields);
-ev.form.addEventListener("change", (e) => { if (e.target.name !== "video") evRender(); });
+ev.form.addEventListener("change", (e) => { if (e.target.name !== "video") { evStatusFps(); evRender(); } });
 evToggleFields();
+
+function evStatusFps() {
+  if (!ev.n) return;
+  const slow = evSlow(), ms = 1000 / ev.fileFps / slow;
+  const f = Math.round(ev.fileFps);
+  ev.statusEl.textContent = ev.fileFps >= 90
+    ? `Archivo de ${f} fps reales · 1 fotograma = ${ms.toFixed(1)} ms`
+    : slow > 1
+      ? `Archivo de ${f} fps ralentizado ×${slow} · 1 fotograma = ${ms.toFixed(1)} ms reales`
+      : `Vídeo normal de ${f} fps · 1 fotograma = ${ms.toFixed(1)} ms (poca precisión: mejor cámara lenta)`;
+  if (!ev.exact) ev.statusEl.textContent += " · fps estimados";
+}
 
 ev.form.video.addEventListener("change", async () => {
   const file = ev.form.video.files[0];
@@ -2219,18 +2240,99 @@ ev.form.video.addEventListener("change", async () => {
   ev.statusEl.textContent = "Cargando vídeo…";
   ev.video.src = ev.url;
   await new Promise((r) => ev.video.addEventListener("loadedmetadata", r, { once: true }));
-  ev.fileFps = await evDetectFps();
-  ev.n = Math.max(1, Math.floor(ev.video.duration * ev.fileFps));
+  // Tiempos exactos de cada fotograma leídos del archivo (MP4/MOV). Si no se puede, se estiman.
+  let times = null;
+  try { times = await evFrameTimes(file); } catch (e) { console.warn("No se pudo leer el MP4", e); }
+  ev.exact = !!times;
+  if (!times) {
+    const fps = await evDetectFps();
+    times = Array.from({ length: Math.max(1, Math.floor(ev.video.duration * fps)) }, (_, k) => k / fps);
+  }
+  ev.times = times;
+  ev.n = times.length;
+  const span = times[times.length - 1] - times[0];
+  ev.fileFps = ev.n > 1 && span > 0 ? (ev.n - 1) / span : 30;
   ev.slider.max = ev.n - 1;
-  const capt = evCfg().fps;
-  ev.statusEl.textContent = ev.fileFps < capt - 5
-    ? `Vídeo a ${Math.round(ev.fileFps)} fps: se toma cada fotograma como 1/${capt} s (cámara lenta)`
-    : `Vídeo a ${Math.round(ev.fileFps)} fps`;
+  evStatusFps();
   await evSeek(0);
   evRender();
   ev.work.scrollIntoView({ behavior: "smooth" });
 });
 
+// --- Lectura del contenedor MP4/MOV: tiempo de presentación de cada fotograma de vídeo ---
+async function evFrameTimes(file) {
+  const read = async (o, n) => new DataView(await file.slice(o, o + n).arrayBuffer());
+  const typ = (dv, o) => String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
+  // busca 'moov' en el nivel superior (puede estar al final del archivo)
+  let off = 0, moov = null;
+  while (off + 8 <= file.size) {
+    const h = await read(off, 16);
+    let size = h.getUint32(0), hdr = 8;
+    if (size === 1) { size = Number(h.getBigUint64(8)); hdr = 16; } else if (size === 0) size = file.size - off;
+    if (size < hdr) return null;
+    if (typ(h, 4) === "moov") { moov = await read(off, size); break; }
+    off += size;
+  }
+  if (!moov) return null;
+  const kids = (s, e) => {
+    const out = [];
+    for (let o = s; o + 8 <= e;) {
+      let size = moov.getUint32(o), hdr = 8;
+      if (size === 1) { size = Number(moov.getBigUint64(o + 8)); hdr = 16; } else if (size === 0) size = e - o;
+      if (size < hdr || o + size > e) break;
+      out.push({ t: typ(moov, o + 4), s: o + hdr, e: o + size });
+      o += size;
+    }
+    return out;
+  };
+  const find = (list, t) => list.find((b) => b.t === t);
+  const top = kids(8, moov.byteLength);
+  const mvhd = find(top, "mvhd");
+  const movieTs = mvhd ? moov.getUint32(mvhd.s + (moov.getUint8(mvhd.s) === 1 ? 20 : 12)) : 1000;
+  for (const trak of top.filter((b) => b.t === "trak")) {
+    const tk = kids(trak.s, trak.e), mdia = find(tk, "mdia"); if (!mdia) continue;
+    const md = kids(mdia.s, mdia.e), hdlr = find(md, "hdlr"), mdhd = find(md, "mdhd");
+    if (!hdlr || !mdhd || typ(moov, hdlr.s + 8) !== "vide") continue;
+    const ts = moov.getUint32(mdhd.s + (moov.getUint8(mdhd.s) === 1 ? 20 : 12));
+    const minf = find(md, "minf"); if (!minf) continue;
+    const stbl = find(kids(minf.s, minf.e), "stbl"); if (!stbl) continue;
+    const sb = kids(stbl.s, stbl.e), stts = find(sb, "stts"), ctts = find(sb, "ctts");
+    if (!stts || !ts) continue;
+    const dts = [];
+    let t = 0;
+    for (let k = 0, n = moov.getUint32(stts.s + 4); k < n; k++) {
+      const cnt = moov.getUint32(stts.s + 8 + 8 * k), d = moov.getUint32(stts.s + 12 + 8 * k);
+      for (let j = 0; j < cnt; j++) { dts.push(t); t += d; }
+    }
+    if (dts.length < 2) continue;
+    const pts = dts.slice();
+    if (ctts) {
+      let idx = 0;
+      for (let k = 0, n = moov.getUint32(ctts.s + 4); k < n && idx < pts.length; k++) {
+        const cnt = moov.getUint32(ctts.s + 8 + 8 * k), o = moov.getInt32(ctts.s + 12 + 8 * k);
+        for (let j = 0; j < cnt && idx < pts.length; j++) pts[idx++] += o;
+      }
+    }
+    // lista de ediciones: retraso inicial (ediciones vacías) y punto de inicio en el medio
+    let empty = 0, start = null;
+    const edts = find(tk, "edts"), elst = edts && find(kids(edts.s, edts.e), "elst");
+    if (elst) {
+      const v1 = moov.getUint8(elst.s) === 1, n = moov.getUint32(elst.s + 4), sz = v1 ? 20 : 12;
+      for (let k = 0; k < n && start == null; k++) {
+        const o = elst.s + 8 + sz * k;
+        const dur = v1 ? Number(moov.getBigUint64(o)) : moov.getUint32(o);
+        const mt = v1 ? Number(moov.getBigInt64(o + 8)) : moov.getInt32(o + 4);
+        if (mt === -1) empty += dur / movieTs; else start = mt;
+      }
+    }
+    if (start == null) start = Math.min(...pts);
+    return pts.map((p) => (p - start) / ts + empty).sort((a, b) => a - b).filter((x) => x >= -1e-6);
+  }
+  return null;
+}
+
+// Respaldo si el archivo no es MP4/MOV: reproduce muy lento para que el navegador entregue todos los
+// fotogramas (a velocidad normal la pantalla, de 60 Hz, se salta fotogramas y un vídeo de 240 fps parecería de 60).
 async function evDetectFps() {
   const v = ev.video;
   if (!("requestVideoFrameCallback" in HTMLVideoElement.prototype)) return 30;
@@ -2243,16 +2345,16 @@ async function evDetectFps() {
     };
     const finish = () => { if (done) return; done = true; v.pause(); resolve(); };
     v.requestVideoFrameCallback(cb);
+    v.playbackRate = 0.125;
     v.play().catch(finish);
-    setTimeout(finish, 2500);
+    setTimeout(finish, 4000);
   });
-  v.pause(); v.currentTime = 0;
+  v.pause(); v.playbackRate = 1; v.currentTime = 0;
   const d = [];
   for (let k = 1; k < times.length; k++) { const x = times[k] - times[k - 1]; if (x > 0.0005) d.push(x); }
   if (d.length < 3) return 30;
   d.sort((a, b) => a - b);
   const fps = 1 / d[Math.floor(d.length / 2)];
-  // redondea a un valor típico
   return [24, 25, 30, 48, 50, 60, 120, 240].reduce((a, b) => (Math.abs(b - fps) < Math.abs(a - fps) ? b : a));
 }
 
@@ -2261,7 +2363,9 @@ function evSeek(i) {
   ev.slider.value = ev.i;
   ev.frameEl.textContent = `Fotograma ${ev.i + 1} / ${ev.n}`;
   return new Promise((resolve) => {
-    const t = (ev.i + 0.5) / ev.fileFps;
+    // a mitad de camino hacia el siguiente fotograma, para no caer en el anterior por redondeo
+    const a = ev.times[ev.i], b = ev.times[ev.i + 1] ?? a + 1 / ev.fileFps;
+    const t = a + (b - a) / 2;
     if (Math.abs(ev.video.currentTime - t) < 1e-4) return resolve();
     ev.video.addEventListener("seeked", () => resolve(), { once: true });
     ev.video.currentTime = t;
@@ -2279,14 +2383,16 @@ document.querySelector(".ev-marks").addEventListener("dblclick", (e) => {
 });
 
 function evCompute() {
-  const c = evCfg(), m = ev.marks, dt = 1 / c.fps;
+  const c = evCfg(), m = ev.marks, slow = evSlow(c);
   if (m.takeoff == null || m.landing == null || m.landing <= m.takeoff) return null;
-  const flight = (m.landing - m.takeoff) * dt;
+  const real = (a, b) => (ev.times[b] - ev.times[a]) / slow; // segundos reales entre dos fotogramas
+  const flight = real(m.takeoff, m.landing);
   const h = (9.81 * flight * flight) / 8 * 100;
-  const r = { test: c.test, side: c.test === "cmj1" ? c.side : null, flight: flight * 1000, h, frames: m.landing - m.takeoff, fpsCapture: c.fps, fileFps: ev.fileFps };
+  const r = { test: c.test, side: c.test === "cmj1" ? c.side : null, flight: flight * 1000, h, frames: m.landing - m.takeoff,
+    fpsCapture: c.fps, fileFps: ev.fileFps, slow, frameMs: 1000 / ev.fileFps / slow };
   if (c.test === "dj") {
     if (m.contact == null || m.contact >= m.takeoff) return null;
-    r.contact = (m.takeoff - m.contact) * dt * 1000;
+    r.contact = real(m.contact, m.takeoff) * 1000;
     r.rsi = (h / 100) / (r.contact / 1000);
     r.box = c.box;
   }
@@ -2297,10 +2403,12 @@ function evRender() {
   set("ev-m-contact", "contact"); set("ev-m-takeoff", "takeoff"); set("ev-m-landing", "landing");
   const r = evCompute();
   $("ev-save").disabled = !r;
+  const odd = r && (r.h < 3 || r.h > 80);
   $("ev-result").innerHTML = r ? `
     ${stat(`${r.h.toFixed(1)} cm`, "Altura (tiempo de vuelo)")}
-    ${stat(`${Math.round(r.flight)} ms`, `Tiempo de vuelo · ${r.frames} fotogramas`)}
-    ${r.rsi != null ? stat(r.rsi.toFixed(2), `RSI · contacto ${Math.round(r.contact)} ms`) : ""}` :
+    ${stat(`${Math.round(r.flight)} ms`, `Tiempo de vuelo · ${r.frames} fotogramas de ${r.frameMs.toFixed(1)} ms`)}
+    ${r.rsi != null ? stat(r.rsi.toFixed(2), `RSI · contacto ${Math.round(r.contact)} ms`) : ""}
+    ${odd ? `<p class="note warn">Resultado poco creíble. Revisa "Grabado a" (cámara lenta o normal) y que las marcas sean el primer fotograma en el aire y el primero tocando el suelo.</p>` : ""}` :
     `<p class="hint">Marca ${evCfg().test === "dj" ? "contacto, despegue y aterrizaje" : "despegue y aterrizaje"} con los botones, o pulsa "Detectar automáticamente" y ajusta.</p>`;
 }
 function evDraw() {
@@ -2349,40 +2457,44 @@ $("ev-auto").onclick = async () => {
     }
     const vals = [...ys.values()].filter((v) => v != null).sort((a, b) => a - b);
     if (vals.length < 10) throw new Error("No se detecta bien al atleta en el vídeo.");
-    const floor = vals[Math.floor(vals.length * 0.85)];
     const leg = legs.sort((a, b) => a - b)[Math.floor(legs.length / 2)] || 0.3;
     const thr = 0.04 * leg;
-    ev.floor = floor;
-    const air = async (i) => { const y = await at(i); return y != null && y < floor - thr; };
-    // secuencia muestreada
-    const idx = [...ys.keys()].sort((a, b) => a - b);
-    const states = [];
-    for (const i of idx) states.push({ i, a: await air(i) });
+    const air = async (i, floor) => { const y = await at(i); return y != null && y < floor - thr; };
     // refina una transición entre dos muestras: devuelve el primer fotograma con estado 'target'
-    const refine = async (lo, hi, target) => { for (let i = lo + 1; i <= hi; i++) if ((await air(i)) === target) return i; return hi; };
+    const refine = async (lo, hi, target, floor) => { for (let i = lo + 1; i <= hi; i++) if ((await air(i, floor)) === target) return i; return hi; };
+    const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+    // muestras con pose, suavizadas (mediana de 3) para que un fallo suelto de la pose no cuente como salto
+    const raw = [...ys.entries()].filter(([, y]) => y != null).sort((a, b) => a[0] - b[0]);
+    const smp = raw.map(([i], k) => ({ i, y: median(raw.slice(Math.max(0, k - 1), k + 2).map((e) => e[1])) }));
     let takeoff = null, landing = null, contact = null;
     if (c.test === "dj") {
-      // en el cajón (aire) -> suelo (contacto) -> aire (salto) -> suelo (aterrizaje)
-      let k = states.findIndex((s) => s.a);
-      let kc = states.findIndex((s, j) => j > k && !s.a);
-      let kt = states.findIndex((s, j) => j > kc && s.a);
-      let kl = states.findIndex((s, j) => j > kt && !s.a);
-      if (k < 0 || kc < 0 || kt < 0 || kl < 0) throw new Error("No encuentro caída, contacto y salto. Márcalos a mano.");
-      contact = await refine(states[kc - 1].i, states[kc].i, false);
-      takeoff = await refine(states[kt - 1].i, states[kt].i, true);
-      landing = await refine(states[kl - 1].i, states[kl].i, false);
+      // suelo = donde termina de pie (último cuarto del vídeo); cajón (aire) -> contacto -> salto -> aterrizaje
+      const floor = median(smp.slice(Math.floor(smp.length * 0.75)).map((s) => s.y));
+      ev.floor = floor;
+      const states = smp.map((s) => ({ i: s.i, a: s.y < floor - thr }));
+      const k = states.findIndex((s) => s.a);
+      const kc = states.findIndex((s, j) => j > k && !s.a);
+      const kt = states.findIndex((s, j) => j > kc && s.a);
+      const kl = states.findIndex((s, j) => j > kt && !s.a);
+      if (k < 0 || kc < 1 || kt < 1 || kl < 1) throw new Error("No encuentro caída, contacto y salto. Márcalos a mano.");
+      contact = await refine(states[kc - 1].i, states[kc].i, false, floor);
+      takeoff = await refine(states[kt - 1].i, states[kt].i, true, floor);
+      landing = await refine(states[kl - 1].i, states[kl].i, false, floor);
     } else {
-      // el tramo en el aire más largo, con suelo antes y después
-      let best = null;
-      for (let j = 1; j < states.length; j++) {
-        if (states[j].a && !states[j - 1].a) {
-          let e = j; while (e < states.length && states[e].a) e++;
-          if (e < states.length && (!best || e - j > best.e - best.s)) best = { s: j, e };
-        }
-      }
-      if (!best) throw new Error("No encuentro el salto. Márcalo a mano.");
-      takeoff = await refine(states[best.s - 1].i, states[best.s].i, true);
-      landing = await refine(states[best.e - 1].i, states[best.e].i, false);
+      // punto más alto de los pies = mitad del vuelo. El suelo se mide por separado antes y después,
+      // porque el atleta casi nunca aterriza exactamente donde despegó (y la cámara lo ve más arriba o abajo).
+      let pk = 0;
+      smp.forEach((s, k) => { if (s.y < smp[pk].y) pk = k; });
+      const before = smp.slice(0, pk), after = smp.slice(pk + 1);
+      if (before.length < 3 || after.length < 3) throw new Error("No encuentro el salto completo en el vídeo. Márcalo a mano.");
+      const fB = median(before.map((s) => s.y)), fA = median(after.map((s) => s.y));
+      if (Math.min(fB, fA) - smp[pk].y < 3 * thr) throw new Error("No encuentro el salto. Márcalo a mano.");
+      ev.floor = fA;
+      let kb = pk - 1; while (kb >= 0 && smp[kb].y < fB - thr) kb--;
+      let ka = pk + 1; while (ka < smp.length && smp[ka].y < fA - thr) ka++;
+      if (kb < 0 || ka >= smp.length) throw new Error("No veo los pies en el suelo antes y después del salto. Márcalo a mano.");
+      takeoff = await refine(smp[kb].i, smp[kb + 1].i, true, fB);
+      landing = await refine(smp[ka - 1].i, smp[ka].i, false, fA);
     }
     ev.marks = { takeoff, landing, ...(contact != null ? { contact } : {}) };
     await evSeek(takeoff);
