@@ -70,7 +70,7 @@ h3 { margin: 18px 0 8px; font-size: 17px; }
 .filebtn input { display: none; }
 .ev-stage { position: relative; width: 100%; background: #000; border-radius: 12px; overflow: hidden; }
 .ev-stage video { width: 100%; display: block; max-height: 55vh; object-fit: contain; }
-.ev-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ev-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .ev-info { display: flex; justify-content: space-between; color: var(--muted); font-size: 14px; margin: 8px 0; }
 #ev-slider { width: 100%; }
 .ev-step { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
@@ -465,3 +465,8 @@ input.switch:checked::after { transform: translateX(20px); }
 .h-empty span { font-size: 48px; } .h-empty b { font-size: 18px; } .h-empty p { color: var(--muted); margin: 0; font-size: 14px; }
 #btn-csv { border-radius: 16px; }
 @media (min-width: 900px) { .hist-screen { max-width: 900px; } .h-evo, .h-lr { display: inline-block; width: calc(50% - 7px); vertical-align: top; } .h-evo { margin-right: 10px; } }
+#ev-result .note.warn { color: #fff; padding: 10px 12px; border-radius: 10px; grid-column: 1 / -1; }
+.ev-guide { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-top: 12px; font-size: 14px; }
+.ev-guide summary { font-weight: 700; cursor: pointer; padding: 4px 0; }
+.ev-guide ol { margin: 8px 0 4px; padding-left: 20px; display: grid; gap: 6px; color: var(--muted); }
+.ev-guide b { color: var(--text); }
