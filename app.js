@@ -3,8 +3,8 @@
 // Tests: Evaluación de salto (vídeo) y Y-Balance (cámara en directo).
 import { PoseLandmarker, FilesetResolver, DrawingUtils }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
-import { initCfgUI } from "./cfgui.js?v=2026-12-12a";
-import { initHistory } from "./histui.js?v=2026-12-12a";
+import { initCfgUI } from "./cfgui.js?v=2026-12-12b";
+import { initHistory } from "./histui.js?v=2026-12-12b";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "readapta.sessions.v1";
@@ -2227,6 +2227,9 @@ function evStatusFps() {
       ? `Archivo de ${f} fps ralentizado ×${slow} · 1 fotograma = ${ms.toFixed(1)} ms reales`
       : `Vídeo normal de ${f} fps · 1 fotograma = ${ms.toFixed(1)} ms (poca precisión: mejor cámara lenta)`;
   if (!ev.exact) ev.statusEl.textContent += " · fps estimados";
+  const want = +evCfg().fps;
+  if (ev.fileFps >= 90 && want && ev.fileFps < want - 20)
+    ev.statusEl.textContent += ` · ⚠️ grabaste a ${want} fps pero el archivo trae ${f}: ¿pasó por WhatsApp? Se calcula bien, pero con menos precisión`;
 }
 
 ev.form.video.addEventListener("change", async () => {
@@ -2237,6 +2240,7 @@ ev.form.video.addEventListener("change", async () => {
   ev.url = URL.createObjectURL(file);
   ev.marks = {}; ev.floor = null;
   ev.work.hidden = false;
+  const guide = ev.form.querySelector(".ev-guide"); if (guide) guide.open = false;
   ev.statusEl.textContent = "Cargando vídeo…";
   ev.video.src = ev.url;
   await new Promise((r) => ev.video.addEventListener("loadedmetadata", r, { once: true }));
