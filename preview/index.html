@@ -12,13 +12,13 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>ReadAPP</title>
-<link rel="stylesheet" href="styles.css?v=2026-12-12a">
+<link rel="stylesheet" href="styles.css?v=2026-12-12b">
 <script>
 // Comprobación de versión: si el servidor tiene una versión más nueva que esta página (iPhone/iPad guardan
 // la app en caché, sobre todo desde la pantalla de inicio), recarga con ?v= para saltarse la caché.
 // Al publicar: cambiar la versión aquí, en version.json y en los ?v= de app.js y styles.css.
 (function () {
-  var V = "2026-12-12a";
+  var V = "2026-12-12b";
   function check() {
     var home = document.getElementById("s-home");
     if (home && home.hidden) return; // no recargar en mitad de un juego
@@ -407,7 +407,20 @@
       <select name="fps"><option value="240">Cámara lenta 240 fps (iPhone, recomendado)</option><option value="120">Cámara lenta 120 fps</option><option value="normal">Vídeo normal (velocidad real)</option></select>
     </label>
     <label class="filebtn">Elegir vídeo del salto<input type="file" name="video" accept="video/*" required></label>
-    <p class="hint">Graba con la cámara lenta del iPhone, móvil en trípode a 1,5–2 m y bajo (20–30 cm del suelo), enfocando los pies. Un salto por vídeo. En Fotos, comprueba que el tramo lento (las rayitas juntas) cubre todo el salto.</p>
+    <details class="ev-guide" open>
+      <summary>📱 Cómo grabar el vídeo para que el resultado sea fiable</summary>
+      <ol>
+        <li><b>Activa 240 fps:</b> en el iPhone, Ajustes → Cámara → Grabar a cámara lenta → <b>1080p a 240 fps</b>. Graba en el modo <b>CÁM. LENTA</b> de la cámara.</li>
+        <li><b>Móvil fijo</b> en trípode (nada de sostenerlo en la mano), a <b>1,5–2 m</b> y <b>bajo, a 20–30 cm del suelo</b>, en horizontal o vertical.</li>
+        <li><b>Pies y suelo siempre a la vista</b>, también en lo más alto del salto. Mejor de frente o de lado, con el atleta centrado.</li>
+        <li><b>Buena luz</b> (exterior o pabellón bien iluminado): la cámara lenta necesita mucha luz para que los pies no salgan borrosos.</li>
+        <li><b>Un salto por vídeo:</b> 1–2 s quieto antes, el salto, y 1–2 s quieto después de aterrizar.</li>
+        <li><b>Técnica:</b> manos en la cadera, y aterrizar con las piernas estiradas, igual que al despegar. Si cae con las rodillas flexionadas, la altura sale inflada.</li>
+        <li><b>Pasa el vídeo sin WhatsApp:</b> elígelo directamente desde Fotos en el mismo iPhone, o pásalo por AirDrop. WhatsApp lo comprime y le quita fotogramas.</li>
+        <li><b>En Fotos</b>, comprueba que el tramo lento (las rayitas juntas de abajo) cubre todo el salto.</li>
+        <li><b>Comprobación:</b> al cargar el vídeo, la app indica cuántos ms dura cada fotograma. Con 240 fps deben ser unos <b>4,2 ms</b>; si ves 8,3 ms o más, el vídeo ha perdido fotogramas.</li>
+      </ol>
+    </details>
   </form>
 
   <div id="ev-work" hidden>
@@ -449,6 +462,6 @@
   </div>
 </section>
 
-<script type="module" src="app.js?v=2026-12-12a"></script>
+<script type="module" src="app.js?v=2026-12-12b"></script>
 </body>
 </html>
