@@ -3,8 +3,8 @@
 // Tests: Evaluación de salto (vídeo) y Y-Balance (cámara en directo).
 import { PoseLandmarker, FilesetResolver, DrawingUtils }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
-import { initCfgUI } from "./cfgui.js?v=2026-12-12b";
-import { initHistory } from "./histui.js?v=2026-12-12b";
+import { initCfgUI } from "./cfgui.js?v=2026-12-13a";
+import { initHistory } from "./histui.js?v=2026-12-13a";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "readapta.sessions.v1";
@@ -17,6 +17,11 @@ const ms = (v) => (v == null ? "–" : `${Math.round(v)} ms`);
 const pct = (a, b) => (b ? Math.round((100 * a) / b) : null);
 const pctTxt = (v) => (v == null ? "–" : `${Math.round(v)} %`);
 const sideName = (s) => (s > 0 ? "der" : "izq");
+// Suavizado por tiempo (no por fotograma): da el mismo resultado a 10, 30 o 60 fps. tau en ms.
+const ema = (prev, x, dt, tau) => (prev == null ? x : prev + (x - prev) * (1 - Math.exp(-Math.max(0, dt) / tau)));
+// Instante en que una señal cruzó un umbral, interpolado entre el fotograma anterior (t0, v0) y el actual (t1, v1):
+// así los tiempos no dependen de cuántos fotogramas por segundo procese el móvil.
+const crossT = (t0, v0, t1, v1, thr) => (t0 == null || v0 == null || v1 === v0 ? t1 : t0 + (t1 - t0) * Math.min(1, Math.max(0, (thr - v0) / (v1 - v0))));
 
 // Landmarks MediaPipe Pose (izquierda/derecha = del atleta)
 const L = { nose: 0, lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16, lHip: 23, rHip: 24, lKnee: 25, rKnee: 26, lAnk: 27, rAnk: 28, lFoot: 31, rFoot: 32 };
@@ -79,11 +84,30 @@ async function openCamera(facing) {
   stopCamera();
   stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } });
   video.srcObject = stream; await video.play();
+  watchFrames();
+  camShape = video.videoWidth > video.videoHeight ? "h" : "v";
   mirrored = facing === "user";
   video.classList.toggle("mirror", mirrored); canvas.classList.toggle("mirror", mirrored);
   fit();
 }
-function stopCamera() { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; }
+function stopCamera() { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; cam.gen++; }
+// Solo se analiza cada fotograma NUEVO de la cámara (30 fps), no cada refresco de pantalla (60 Hz en iPhone, 120 Hz en
+// iPad Pro): antes se analizaba el mismo fotograma 2–4 veces, gastando batería y calentando el móvil.
+const cam = { n: 0, done: -1, gen: 0, rvfc: "requestVideoFrameCallback" in HTMLVideoElement.prototype };
+function watchFrames() {
+  if (!cam.rvfc) return;
+  const gen = ++cam.gen;
+  const cb = () => { if (gen !== cam.gen) return; cam.n++; video.requestVideoFrameCallback(cb); };
+  video.requestVideoFrameCallback(cb);
+}
+// Si el móvil se gira en mitad del juego, la imagen cambia de forma y la calibración deja de valer.
+let camShape = "";
+video.addEventListener("resize", () => {
+  fit();
+  const sh = video.videoWidth > video.videoHeight ? "h" : "v";
+  if (camShape && sh !== camShape && game && !["done", "loading", "calib"].includes(game.phase)) interrupted("Has girado el móvil: volvemos a calibrar", true);
+  camShape = sh;
+});
 function fit() {
   if (!video.videoWidth) return;
   canvas.width = video.videoWidth; canvas.height = video.videoHeight;
@@ -139,10 +163,11 @@ const lateral = {
   update(g, t, pose) {
     const c = g.cfg;
     let d = g.d || 0;
+    const prev = { t: g.dT, d: g.d };
     if (pose) {
       const raw = -(g.hipX - g.center.x) / g.center.shW; // positivo = derecha del atleta
-      d = g.d = (g.d || 0) * 0.4 + raw * 0.6;
-    }
+      d = g.d = ema(g.d, raw, g.dt, 35); g.dT = t;
+    } else prev.t = null;
     const lost = t - g.lastPoseT > 1000;
     switch (g.phase) {
       case "toCenter":
@@ -173,12 +198,17 @@ const lateral = {
         break;
       case "stim": {
         const el = t - g.t0, tr = g.trial;
-        if (g.moveT === null && Math.abs(d - g.d0) > 0.3) { g.moveT = el; g.moveDir = Math.sign(d - g.d0); }
+        if (g.moveT === null && Math.abs(d - g.d0) > 0.3) {
+          g.moveT = Math.max(0, crossT(prev.t, Math.abs(prev.d - g.d0), t, Math.abs(d - g.d0), 0.3) - g.t0); g.moveDir = Math.sign(d - g.d0);
+        }
         if (tr.type === "false") {
           if (Math.abs(d) >= c.distance * 0.6) lateral.finish(g, "error", { rt: g.moveT });
           else if (el >= c.maxResp * 1000) lateral.finish(g, "inhibit");
         } else {
-          if (d * tr.target >= c.distance) lateral.finish(g, "hit", { rt: g.moveT ?? el, mt: el, corrected: g.moveDir !== 0 && g.moveDir !== tr.target });
+          if (d * tr.target >= c.distance) {
+            const mt = Math.max(0, crossT(prev.t, prev.d * tr.target, t, d * tr.target, c.distance) - g.t0);
+            lateral.finish(g, "hit", { rt: Math.min(g.moveT ?? mt, mt), mt, corrected: g.moveDir !== 0 && g.moveDir !== tr.target });
+          }
           else if (-d * tr.target >= c.distance) lateral.finish(g, "error", { rt: g.moveT });
           else if (el >= c.maxResp * 1000) lateral.finish(g, "miss", { rt: g.moveT });
         }
@@ -583,17 +613,19 @@ const equilibrio = {
     if (g.phase !== "hold") return;
     if (g.cfg.dual === "mirror") return equilibrio.updateMirror(g, t, pose);
     if (t >= g.setEnd) { equilibrio.closeSet(g); return endSet(); }
-    const dt = Math.min(100, t - g.lastT); g.lastT = t;
+    const dt = Math.min(250, t - g.lastT); g.lastT = t;
     const a = g.acc, z = g.cfg.zone, post = POSTURE[g.posture];
     if (pose) {
       const hip = { x: (pose[L.lHip].x + pose[L.rHip].x) / 2 * canvas.width, y: (pose[L.lHip].y + pose[L.rHip].y) / 2 * canvas.height };
       const off = { x: (hip.x - g.ref.hip.x) / g.ref.shWpx, y: (hip.y - g.ref.hip.y) / g.ref.shWpx };
-      g.off = g.off ? { x: g.off.x * 0.5 + off.x * 0.5, y: g.off.y * 0.5 + off.y * 0.5 } : off;
+      g.off = g.off ? { x: ema(g.off.x, off.x, dt, 50), y: ema(g.off.y, off.y, dt, 50) } : off;
       const d = Math.hypot(g.off.x, g.off.y);
-      a.tot += dt; a.frames++; a.dsum += d;
+      a.tot += dt; a.frames++; a.dsum += d * dt; // oscilación media ponderada por tiempo
       if (d <= z) a.inZone += dt;
-      if (g.prevOff) a.path += Math.hypot(g.off.x - g.prevOff.x, g.off.y - g.prevOff.y);
-      g.prevOff = { ...g.off };
+      // recorrido medido a 10 muestras por segundo: antes se sumaba en cada fotograma y salía más alto
+      // cuantos más fotogramas procesaba el móvil (el mismo atleta daba ~3 veces más a 60 fps que a 13 fps)
+      if (!g.prevOff) g.prevOff = { ...g.off, t };
+      else if (t - g.prevOff.t >= 100) { a.path += Math.hypot(g.off.x - g.prevOff.x, g.off.y - g.prevOff.y); g.prevOff = { ...g.off, t }; }
       // apoyo del pie libre
       if (post.stance && g.ref.lift > 0) {
         const lift = P(pose[post.stance > 0 ? L.rAnk : L.lAnk]).y - P(pose[post.stance > 0 ? L.lAnk : L.rAnk]).y;
@@ -686,18 +718,18 @@ const equilibrio = {
   updateMirror(g, t, pose) {
     if (t >= g.setEnd) { poseCard(null); return endSet(); }
     if (!g.mpose && !g.mUpcoming) { g.mUpcoming = equilibrio.pickMirror(g); poseCard(g.mUpcoming, true); } // la postura a medias no se cuenta
-    const c = g.cfg, dt = Math.min(100, t - g.lastT); g.lastT = t;
+    const c = g.cfg, dt = Math.min(250, t - g.lastT); g.lastT = t;
     if (!g.mpose) { if (t >= g.mNext) equilibrio.startMirror(g, t); }
     else {
       const m = g.m;
       if (pose) {
         const hip = { x: ((pose[L.lHip].x + pose[L.rHip].x) / 2) * canvas.width, y: ((pose[L.lHip].y + pose[L.rHip].y) / 2) * canvas.height };
-        g.mHip = g.mHip ? { x: g.mHip.x * 0.5 + hip.x * 0.5, y: g.mHip.y * 0.5 + hip.y * 0.5 } : hip;
+        g.mHip = g.mHip ? { x: ema(g.mHip.x, hip.x, dt, 50), y: ema(g.mHip.y, hip.y, dt, 50) } : hip;
         const tg = (g.mTgt = equilibrio.mirrorTarget(g, g.mpose, g.mHip));
         const tol = g.mref.trunk;
         g.mPer = MIRROR_PTS.map(([k, j, i]) => Math.max(0, 1 - dist(P(pose[i]), tg[k][j]) / tol));
         const sim = (100 * g.mPer.reduce((a, v, i) => a + v * g.mW[i], 0)) / g.mW.reduce((a, v) => a + v, 0);
-        g.mSim = g.mSim == null ? sim : g.mSim * 0.6 + sim * 0.4;
+        g.mSim = ema(g.mSim, sim, dt, 65);
         m.best = Math.max(m.best, g.mSim);
         const inP = g.mSim >= c.match;
         if (inP) { m.hold += dt; m.matchT ??= t - m.t0; m.simSum += g.mSim; m.simN++; }
@@ -802,7 +834,7 @@ const equilibrio = {
   closeSet(g) {
     const a = g.acc, post = POSTURE[g.posture];
     g.trials.push({ set: g.set, posture: g.posture, stance: post.stance || 0,
-      inZonePct: a.tot ? (100 * a.inZone) / a.tot : null, sway: a.frames ? (100 * a.dsum) / a.frames : null,
+      inZonePct: a.tot ? (100 * a.inZone) / a.tot : null, sway: a.tot ? (100 * a.dsum) / a.tot : null,
       pathPerS: a.tot ? (100 * a.path) / (a.tot / 1000) : null, touches: a.touches,
       valgusPct: a.tot ? (100 * a.valgus) / a.tot : null, dualN: a.dualN, dualOk: a.dualOk,
       ...(g.cfg.dual === "reach" ? { rN: a.rN, rOk: a.rOk, rT: a.rOk ? a.rT / a.rOk : null, rMax: a.rMax, rHand: a.rHand, rFoot: a.rFoot } : {}) });
@@ -986,21 +1018,40 @@ const saltos = {
     if (pose) {
       const fy = saltos.footY(g, pose);
       const hip = { x: (pose[L.lHip].x + pose[L.rHip].x) / 2 * canvas.width, y: (pose[L.lHip].y + pose[L.rHip].y) / 2 * canvas.height };
-      const up = R.floor - fy;
-      // despegue
-      if (!g.air && up > 0.07 * R.leg) {
-        g.air = true; g.takeoffT = t;
-        saltos.closeLanding(g, t); // cierra la medición del aterrizaje anterior (modo continuo)
-        if (g.phase === "go") { g.rt = t - g.goAt; hideStim(); }
+      let up = R.floor - fy;
+      const prev = g.jPrev; g.jPrev = { t, up };
+      // el suelo de referencia sigue al atleta si se desplaza poco a poco hacia la cámara o alejándose (saltos seguidos)
+      if (!g.air && up < 0.05 * R.leg) {
+        const f2 = ema(R.floor, fy, g.dt, 800); R.hipY += f2 - R.floor; R.floor = f2; up = R.floor - fy;
       }
-      // aterrizaje
+      // despegue y aterrizaje: instante interpolado entre fotogramas (la altura sale del tiempo de vuelo)
+      if (!g.air && up > 0.07 * R.leg) {
+        g.air = true; g.takeoffT = crossT(prev?.t, prev?.up, t, up, 0.07 * R.leg);
+        g.airS = [{ t, up }]; g.groundT = prev?.t ?? t - 33;
+        g.early = c.mode === "signal" && g.phase === "ready"; // saltó antes de la señal
+        saltos.closeLanding(g, t); // cierra la medición del aterrizaje anterior (modo continuo)
+        if (g.phase === "go") { g.rt = g.takeoffT - g.goAt; hideStim(); }
+      }
+      else if (g.air && up >= 0.03 * R.leg) g.airS.push({ t, up });
+      if (g.air && t - g.takeoffT > 1500) {
+        // "en el aire" demasiado tiempo: se movió del sitio, no saltó. Nuevo suelo de referencia.
+        R.hipY += fy - R.floor; R.floor = fy; g.air = false; g.early = false;
+      }
       else if (g.air && up < 0.03 * R.leg) {
         g.air = false;
-        const flight = t - g.takeoffT;
-        if (flight >= 120 && flight <= 1200) {
+        let landT = crossT(prev?.t, prev?.up, t, up, 0.03 * R.leg);
+        const fit = saltos.fitFlight(g.airS, g.groundT, t, 0.07 * R.leg, 0.03 * R.leg);
+        if (fit && Math.abs((fit.down - fit.up) - (landT - g.takeoffT)) < 0.25 * (landT - g.takeoffT)) { g.takeoffT = fit.up; landT = fit.down; } // ajuste coherente
+        const flight = landT - g.takeoffT;
+        if (g.early) {
+          g.early = false;
+          g.trials.push({ set: g.set, posture: g.posture, outcome: "anticip" });
+          beep(220, 250); g.lastMsg = { txt: "¡Espera la señal!", until: t + 1500 };
+          Object.assign(g, { readySince: null, goAt: null, lastTakeoffWasFromLand: false });
+        } else if (flight >= 120 && flight <= 1200) {
           const contact = g.lastLandT != null && g.lastTakeoffWasFromLand && g.takeoffT - g.lastLandT < 1000 ? g.takeoffT - g.lastLandT : null;
-          g.land = { t, flight, h: (9.81 * (flight / 1000) ** 2 / 8) * 100, hipX0: hip.x, maxHipY: hip.y, maxValgus: 0, maxSway: 0, contactPrev: contact, rt: g.rt ?? null };
-          g.lastLandT = t; g.lastTakeoffWasFromLand = true; g.rt = null;
+          g.land = { t: landT, flight, h: (9.81 * (flight / 1000) ** 2 / 8) * 100, hipX0: hip.x, maxHipY: hip.y, maxValgus: 0, maxSway: 0, contactPrev: contact, rt: g.rt ?? null };
+          g.lastLandT = landT; g.lastTakeoffWasFromLand = true; g.rt = null;
           if (c.mode === "signal") Object.assign(g, { phase: "stick", stickEnd: t + 1000 });
         }
       }
@@ -1046,6 +1097,27 @@ const saltos = {
     hud.score.textContent = `Saltos ${st.length} · suaves ${soft}`;
     if (pose) saltos.draw(g);
   },
+  // Vuelo = parábola. Con los fotogramas en el aire se ajusta up(t) = a·t² + b·t + c y se buscan los instantes en que
+  // cruza los umbrales de despegue y aterrizaje. Así el tiempo de vuelo no depende de los fps (con pocos fps, interpolar
+  // en línea recta entre el último fotograma en el aire y el primero en el suelo alargaba el vuelo hasta un 15 %).
+  fitFlight(S, tGround, tLand, thrUp, thrDown) {
+    if (!S || S.length < 3) return null;
+    const t0 = S[0].t, n = S.length;
+    let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+    for (const p of S) { const x = (p.t - t0) / 1000, x2 = x * x; s0++; s1 += x; s2 += x2; s3 += x2 * x; s4 += x2 * x2; y0 += p.up; y1 += p.up * x; y2 += p.up * x2; }
+    // ecuaciones normales 3x3 (Cramer)
+    const det3 = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    const M = [[s4, s3, s2], [s3, s2, s1], [s2, s1, s0]], Y = [y2, y1, y0], D = det3(M);
+    if (!n || Math.abs(D) < 1e-12) return null;
+    const col = (k) => M.map((r, i) => r.map((v, j) => (j === k ? Y[i] : v)));
+    const a = det3(col(0)) / D, b = det3(col(1)) / D, c = det3(col(2)) / D;
+    if (!(a < 0)) return null;
+    const roots = (thr) => { const d = b * b - 4 * a * (c - thr); if (d < 0) return null; const r = Math.sqrt(d); return [(-b + r) / (2 * a), (-b - r) / (2 * a)].sort((p, q) => p - q); };
+    const ru = roots(thrUp), rd = roots(thrDown);
+    if (!ru || !rd) return null;
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    return { up: clamp(t0 + ru[0] * 1000, tGround, S[0].t), down: clamp(t0 + rd[1] * 1000, S[n - 1].t, tLand) };
+  },
   closeLanding(g) {
     const L0 = g.land; if (!L0) return;
     g.land = null;
@@ -1067,13 +1139,13 @@ const saltos = {
     if (g.lastMsg && now() < g.lastMsg.until) text(R.hipX, Math.max(60, R.hipY - R.leg * 1.4), g.lastMsg.txt, 44);
   },
   summarize(trials) {
-    const j = trials.filter((t) => t.outcome === "jump"), miss = trials.filter((t) => t.outcome === "miss").length;
+    const j = trials.filter((t) => t.outcome === "jump"), miss = trials.filter((t) => t.outcome === "miss").length, anticip = trials.filter((t) => t.outcome === "anticip").length;
     const by = (s) => j.filter((t) => t.stance === s);
     const hL = mean(by(-1).map((t) => t.h)), hR = mean(by(1).map((t) => t.h));
     const contacts = j.map((t) => t.contact).filter((v) => v != null);
     const rsi = j.filter((t) => t.contact).map((t) => (t.h / 100) / (t.contact / 1000));
     return {
-      jumps: j.length, misses: miss, h: mean(j.map((t) => t.h)), hMax: j.length ? Math.max(...j.map((t) => t.h)) : null,
+      jumps: j.length, misses: miss, anticip, h: mean(j.map((t) => t.h)), hMax: j.length ? Math.max(...j.map((t) => t.h)) : null,
       softPct: pct(j.filter((t) => t.soft).length, j.length), valgusPct: pct(j.filter((t) => t.valgus).length, j.length),
       absorb: mean(j.map((t) => t.absorb)), stablePct: pct(j.filter((t) => t.stable).length, j.length),
       contact: mean(contacts), rsi: mean(rsi), rt: mean(j.map((t) => t.rt).filter((v) => v != null)),
@@ -1095,7 +1167,7 @@ const saltos = {
     const mono = m.nL || m.nR;
     return `
     <div class="stats">
-      ${stat(m.jumps, `Saltos${m.misses ? ` (${m.misses} sin respuesta)` : ""}`)}
+      ${stat(m.jumps, `Saltos${m.misses ? ` · ${m.misses} sin respuesta` : ""}${m.anticip ? ` · ${m.anticip} antes de la señal` : ""}`)}
       ${stat(cm(m.h), `Altura media · máx. ${cm(m.hMax)}`)}
       ${stat(pctTxt(m.softPct), "Aterrizajes suaves")}
       ${mono ? stat(a ? a.txt : "–", a ? a.label : "Simetría") : stat(pctTxt(m.valgusPct), "Aterrizajes con rodilla hacia dentro")}
@@ -1152,7 +1224,7 @@ const esquiva = {
     const type = c.types === "mix" ? pick(["duck", "side", "side"]) : c.types;
     const hipX = (pose[L.lHip].x + pose[L.rHip].x) / 2 * W;
     const nose = pose[L.nose].y * canvas.height;
-    g.obj = { type, t0: t, T: c.speed * 1000, x: hipX, startHipX: hipX, startNose: nose, moveT: null };
+    g.obj = { type, t0: t, T: c.speed * 1000, x: hipX, startHipX: hipX, startNose: nose, moveT: null, duck: 0, side: 0, mv: 0, pt: null };
     beep(type === "duck" ? 500 : 760, 80);
     g.phase = "incoming";
   },
@@ -1162,19 +1234,23 @@ const esquiva = {
       if (t >= g.setEnd) return endSet();
       // espera a que esté de pie antes del siguiente objeto
       const upright = pose && (pose[L.nose].y * H - R.noseY) / R.head < 0.15;
-      if (!upright) say("", "Ponte de pie");
+      if (!pose) say("", t - g.lastPoseT > 600 ? "No te veo: vuelve al centro" : "");
+      else if (!upright) say("", "Ponte de pie");
       else say("");
       if (pose && upright && t >= g.nextAt) esquiva.spawn(g, t, pose);
-    } else if (g.phase === "incoming" && pose) {
+    } else if (g.phase === "incoming") {
       const o = g.obj, el = t - o.t0;
-      const hipX = (pose[L.lHip].x + pose[L.rHip].x) / 2 * W, nose = pose[L.nose].y * H;
-      const duckDepth = (nose - R.noseY) / R.head;
-      const sideMove = Math.abs(hipX - o.x) / R.shWpx;
-      if (o.moveT === null && ((o.type === "duck" && (nose - o.startNose) / R.head > 0.1) || (o.type === "side" && Math.abs(hipX - o.startHipX) / R.shWpx > 0.3))) {
-        o.moveT = el; o.dir = Math.sign(-(hipX - o.startHipX)); // +1 = hacia la derecha del atleta
+      if (pose) {
+        // se guarda la última posición vista: si al esquivar sale del cuadro, se juzga con lo último que se vio
+        const hipX = (pose[L.lHip].x + pose[L.rHip].x) / 2 * W, nose = pose[L.nose].y * H;
+        o.duck = (nose - R.noseY) / R.head;
+        o.side = Math.abs(hipX - o.x) / R.shWpx;
+        const mv = o.type === "duck" ? (nose - o.startNose) / R.head / 0.1 : Math.abs(hipX - o.startHipX) / R.shWpx / 0.3; // 1 = empieza a moverse
+        if (o.moveT === null && mv > 1) { o.moveT = Math.max(0, crossT(o.pt, o.mv, t, mv, 1) - o.t0); o.dir = Math.sign(-(hipX - o.startHipX)); } // +1 = hacia la derecha del atleta
+        o.mv = mv; o.pt = t;
       }
       if (el >= o.T) {
-        const ok = o.type === "duck" ? duckDepth > 0.3 : sideMove > 0.9;
+        const ok = o.type === "duck" ? o.duck > 0.3 : o.side > 0.9;
         g.trials.push({ set: g.set, type: o.type, outcome: ok ? "dodge" : "hit", rt: o.moveT, dir: o.type === "side" ? o.dir || 0 : 0 });
         g.streak = ok ? g.streak + 1 : 0;
         flash(ok ? "#38a16966" : "#e53e3e99", true); setTimeout(hideStim, 220);
@@ -1279,7 +1355,14 @@ const conos = {
     Object.assign(g, { phase: g.cfg.mode === "screen" ? "waiting" : "toCenter", centerSince: null, stimAt: now() + rand(g.cfg.waitMin, g.cfg.waitMax) * 1000, lastColor: null });
   },
   // desplazamiento respecto a la calibración: dx en anchos de hombro (+ = derecha del atleta), escala (>1 = más cerca de la pantalla)
-  offset(g) { return { dx: -(g.hipX - g.center.x) / g.center.shW, sc: g.shW / g.center.shW }; },
+  // La escala usa lo mayor entre el ancho de hombros y la altura del tronco: al girar el cuerpo para salir hacia un cono
+  // lateral, los hombros se ven estrechos (antes eso se leía como "va hacia atrás" y daba error de dirección).
+  offset(g, pose) {
+    const C = g.center, torso = (pose[L.lHip].y + pose[L.rHip].y - pose[L.lSh].y - pose[L.rSh].y) / 2;
+    return { dx: -(g.hipX - C.x) / C.shW, sc: Math.max(g.shW / C.shW, torso / Math.max(0.01, C.hipY - C.shY)) };
+  },
+  // cuánto se ha salido del centro (1 = empieza a moverse)
+  excursion: (o) => Math.max(Math.abs(o.dx) / 0.3, Math.abs(o.sc - 1) / 0.07),
   dirOf(o) {
     const lat = Math.abs(o.dx) / 0.8, dep = Math.abs(o.sc - 1) / 0.18;
     if (Math.max(lat, dep) < 1) return null;
@@ -1293,7 +1376,11 @@ const conos = {
   update(g, t, pose) {
     const c = g.cfg, cam = c.mode !== "screen";
     let o = null;
-    if (cam && pose && g.center) { const r = conos.offset(g); g.o = g.o ? { dx: g.o.dx * 0.4 + r.dx * 0.6, sc: g.o.sc * 0.4 + r.sc * 0.6 } : r; o = g.o; }
+    const prev = { t: g.oT, e: g.o ? conos.excursion(g.o) : null };
+    if (cam && pose && g.center) {
+      const r = conos.offset(g, pose);
+      g.o = g.o ? { dx: ema(g.o.dx, r.dx, g.dt, 35), sc: ema(g.o.sc, r.sc, g.dt, 35) } : r; o = g.o; g.oT = t;
+    }
     const lost = cam && t - g.lastPoseT > 1000;
     const inCenter = o && Math.abs(o.dx) < 0.5 && Math.abs(o.sc - 1) < 0.1;
     switch (g.phase) {
@@ -1327,8 +1414,18 @@ const conos = {
           }
           break;
         }
-        if (!o) break;
-        if (g.moveT === null && (Math.abs(o.dx) > 0.3 || Math.abs(o.sc - 1) > 0.07)) g.moveT = el;
+        // sin detección (se salió del cuadro o lo tapó alguien) los tiempos límite siguen corriendo
+        if (!o) {
+          if (!g.firstDir && el >= c.maxResp * 1000) {
+            g.trials.push({ ...tr, outcome: "miss", rt: g.moveT }); hideStim(); beep(220, 200);
+            Object.assign(g, { phase: "toCenter", centerSince: null });
+          } else if (g.firstDir && el > 8000) {
+            g.trials.push({ ...tr, outcome: "hit", rt: g.moveT ?? g.reachT, trip: null, went: g.firstDir });
+            Object.assign(g, { phase: "toCenter", centerSince: null });
+          }
+          break;
+        }
+        if (g.moveT === null && conos.excursion(o) > 1) g.moveT = Math.max(0, crossT(prev.t, prev.e, t, conos.excursion(o), 1) - g.t0);
         const d = conos.dirOf(o);
         if (d && !g.firstDir) {
           g.firstDir = d; g.reachT = el;
@@ -1470,7 +1567,7 @@ const tempo = {
     if (pose) {
       const W = canvas.width, H = canvas.height;
       const hip = { x: ((pose[L.lHip].x + pose[L.rHip].x) / 2) * W, y: ((pose[L.lHip].y + pose[L.rHip].y) / 2) * H };
-      g.sqD = g.sqD * 0.4 + ((100 * (hip.y - R.hipY)) / R.thigh) * 0.6;
+      g.sqD = ema(g.sqD, (100 * (hip.y - R.hipY)) / R.thigh, g.dt, 35);
       const d = g.sqD, smp = { t, d, gd: gd.depth };
       if (!g.rep) {
         g.sqBuf = (g.sqBuf || []).filter((x) => t - x.t < 3000); g.sqBuf.push(smp); // muestras previas al inicio de la bajada
@@ -1778,8 +1875,9 @@ const ybalance = {
   afterCalib(g) {
     const m = (k) => median(g.ybCal.map((s) => s[k])), b = ybalance.block(g);
     const legPx = Math.max(40, m("leg")), view = m("shW") / legPx;
+    const keep = g.yb?.b === b ? { n: g.yb.n, nv: g.yb.nv } : {}; // recalibrar a mitad de dirección no borra los intentos hechos
     g.yb = { b, legPx, view, frontal: view > 0.25, floorY: m("floor"), dx0: m("dx"), heelY: m("heel"), shWpx: m("shW"),
-      pelv0: m("pelvis"), trunk0: m("trunk"), n: 0, nv: 0, st: "wait", waitUntil: 0, buf: [], att: null, msg: null, doneAt: null, last: null };
+      pelv0: m("pelvis"), trunk0: m("trunk"), n: 0, nv: 0, st: "wait", waitUntil: 0, buf: [], att: null, msg: null, doneAt: null, last: null, ...keep };
     g.calibWarn = b.tape === "ant"
       ? (view > 0.3 ? "La cámara parece de frente: para el alcance anterior va de lado" : "")
       : view < 0.12 ? "La cámara parece de lado: para esta dirección va delante en diagonal (45°)" : view > 0.45 ? "La cámara parece de frente: gírala a 45°" : "";
@@ -1795,6 +1893,12 @@ const ybalance = {
     btn.onclick = () => { btn.hidden = true; overlay.innerHTML = ""; enterCalib(); };
   },
   onAbort() { $("btn-next").hidden = true; },
+  // interrupción: el intento en curso no cuenta; si se giró el móvil, se recalibra la misma dirección
+  onInterrupt(g, msg, recalib) {
+    if (g.phase === "ybMove" || g.yb?.doneAt) return;
+    if (recalib) { hideStim(); g.redo = msg; return enterCalib(); }
+    if (g.phase === "yb" && g.yb) Object.assign(g.yb, { att: null, st: "wait", waitUntil: now() + 1000, buf: [], msg: { txt: "Intento interrumpido: no cuenta", col: "#feb2b2", until: now() + 2200 } });
+  },
   restMsg(g, s) { const b = ybalance.block(g); return [`Cambio de pierna ${s}`, `Siguiente: apoyo ${LEG_NAME[b.leg]}, alcance ${YB_DIR[b.dir].toLowerCase()}. La cámara se queda donde está.`]; },
   hudSet: (g) => `Dirección ${g.set}/${g.cfg.sets}`,
   hudTime: (g) => (g.yb ? `Válidos ${g.yb.nv}/${g.cfg.nValid}` : ""),
@@ -2041,7 +2145,7 @@ function enterCalib() {
 }
 
 function startSet() {
-  Object.assign(game, { setStart: now(), setEnd: now() + game.cfg.duration * 1000 });
+  Object.assign(game, { setStart: now(), setEnd: now() + game.cfg.duration * 1000, redo: null });
   say(""); hideStim(); beep(660, 200);
   game.def.startSet(game);
 }
@@ -2070,9 +2174,24 @@ $("btn-stop").onclick = () => endGame(true);
 
 function tick() {
   if (!game || game.phase === "done") return;
-  const t = now(), g = game, def = g.def, c = g.cfg;
+  requestAnimationFrame(tick);
+  const t = now(), g = game, def = g.def, c = g.cfg, camOn = !def.noCamera?.(c);
+  // sin fotograma nuevo de la cámara no hay nada que analizar (salvo que la cámara lleve 250 ms parada)
+  const fresh = !cam.rvfc || cam.n !== cam.done;
+  if (camOn && !fresh && g.tickT != null && t - g.tickT < 250) return;
+  g.dt = g.tickT == null ? 33 : Math.min(250, t - g.tickT); g.tickT = t;
+  try { step(g, t, def, c, camOn && fresh); }
+  catch (e) {
+    // un fallo en un fotograma no debe congelar el juego
+    console.error(e);
+    g.errN = (g.errN || 0) + 1;
+    if (g.errN === 1 || g.errN % 200 === 0) setStatus(`Error: ${e.message}`, "bad");
+  }
+}
+function step(g, t, def, c, detect) {
   let pose = null;
-  if (video.readyState >= 2) {
+  if (detect && video.readyState >= 2) {
+    cam.done = cam.n;
     const res = landmarker.detectForVideo(video, t);
     pose = res.landmarks?.[0] || null;
   }
@@ -2108,15 +2227,19 @@ function tick() {
         }
       } else {
         g.calibSamples = []; g.calibStart = null;
-        say(def.calibEachSet ? `Serie ${g.set}: colócate` : "Colócate en el centro",
-          !pose ? hint : !full ? "Aléjate o baja la cámara: deben verse cabeza y pies" : def.calibFailMsg || hint);
+        const inside = (p) => p && p.x > 0.01 && p.x < 0.99 && p.y > 0.01 && p.y < 0.99;
+        const blurry = pose && !full && [L.nose, L.lAnk, L.rAnk].every((i) => inside(pose[i]));
+        say(g.redo ? "Seguimos" : def.calibEachSet ? `Serie ${g.set}: colócate` : "Colócate en el centro",
+          !pose ? (g.redo ? `${g.redo}. ${hint}` : hint)
+            : blurry ? "Se te ve poco claro: más luz, fondo despejado y ropa que contraste con el fondo"
+            : !full ? "Aléjate o baja la cámara: deben verse cabeza y pies" : def.calibFailMsg || hint);
       }
       break;
     }
     case "countdown": {
       const s = Math.ceil((g.countEnd - t) / 1000);
       if (s !== g.lastCount) { g.lastCount = s; if (s > 0) beep(520, 90); }
-      say(s > 0 ? String(s) : "¡Ya!", g.calibWarn || `Serie ${g.set} de ${c.sets}`);
+      say(s > 0 ? String(s) : "¡Ya!", g.redo || g.calibWarn || `Serie ${g.set} de ${c.sets}`);
       if (t >= g.countEnd) startSet();
       break;
     }
@@ -2135,7 +2258,37 @@ function tick() {
     hud.set.textContent = def.hudSet ? def.hudSet(g) : `Serie ${g.set}/${c.sets}`;
     hud.time.textContent = def.hudTime ? def.hudTime(g, t) : `${Math.max(0, Math.ceil((g.setEnd - t) / 1000))} s`;
   } else { hud.set.textContent = hud.time.textContent = hud.score.textContent = ""; }
-  if (game && game.phase !== "done") requestAnimationFrame(tick);
+}
+
+// ---------- Interrupciones: llamada, bloqueo de pantalla, cambio de app o giro del móvil ----------
+// Al volver: se recuperan cámara, sonido y pantalla encendida, y la serie interrumpida se repite desde la calibración
+// (sus datos se descartan: medir una serie partida daría tiempos falsos).
+let hiddenAt = null;
+document.addEventListener("visibilitychange", async () => {
+  if (!game || game.phase === "done") return;
+  if (document.hidden) { hiddenAt = now(); return; }
+  const away = hiddenAt == null ? 0 : now() - hiddenAt;
+  hiddenAt = null;
+  try { if (audio && audio.state !== "running") await audio.resume(); } catch {}
+  try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+  if (!game.def.noCamera?.(game.cfg) && game.phase !== "loading") {
+    try {
+      if (!stream?.getVideoTracks().some((tr) => tr.readyState === "live")) await openCamera(game.cfg.camera);
+      else if (video.paused) await video.play();
+    } catch { say("No se pudo recuperar la cámara", "Pulsa Terminar y vuelve a empezar"); return; }
+  }
+  if (away > 1000) interrupted(`Se interrumpió la serie ${game.set}: se repite`);
+});
+function interrupted(msg, recalib = false) {
+  const g = game;
+  if (!g || ["done", "loading"].includes(g.phase)) return;
+  if (g.def.onInterrupt) return g.def.onInterrupt(g, msg, recalib);
+  g.trials = g.trials.filter((x) => x.set !== g.set);
+  g.seqs = g.seqs.filter((x) => x.set !== g.set);
+  hideStim(); poseCard(null);
+  g.redo = msg;
+  if (g.def.noCamera?.(g.cfg)) Object.assign(g, { phase: "countdown", countEnd: now() + 3000, lastCount: null });
+  else enterCalib();
 }
 
 // ---------- Resultados ----------
