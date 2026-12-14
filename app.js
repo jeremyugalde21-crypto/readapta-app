@@ -3,8 +3,8 @@
 // Tests: Evaluación de salto (vídeo) y Y-Balance (cámara en directo).
 import { PoseLandmarker, FilesetResolver, DrawingUtils }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
-import { initCfgUI } from "./cfgui.js?v=2026-12-14a";
-import { initHistory } from "./histui.js?v=2026-12-14a";
+import { initCfgUI } from "./cfgui.js?v=2026-12-14b";
+import { initHistory } from "./histui.js?v=2026-12-14b";
 
 const $ = (id) => document.getElementById(id);
 const STORE = "readapta.sessions.v1";

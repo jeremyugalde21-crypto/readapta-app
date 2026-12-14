@@ -12,13 +12,13 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <title>ReadAPP</title>
-<link rel="stylesheet" href="styles.css?v=2026-12-14a">
+<link rel="stylesheet" href="styles.css?v=2026-12-14b">
 <script>
 // Comprobación de versión: si el servidor tiene una versión más nueva que esta página (iPhone/iPad guardan
 // la app en caché, sobre todo desde la pantalla de inicio), recarga con ?v= para saltarse la caché.
 // Al publicar: cambiar la versión aquí, en version.json y en los ?v= de app.js y styles.css.
 (function () {
-  var V = "2026-12-14a";
+  var V = "2026-12-14b";
   function check() {
     var home = document.getElementById("s-home");
     if (home && home.hidden) return; // no recargar en mitad de un juego
@@ -36,6 +36,19 @@
 </script>
 </head>
 <body>
+
+<!-- PANTALLA DE PRESENTACIÓN (brand.js la quita; un toque la salta) -->
+<div id="splash" aria-hidden="true">
+  <div class="sp-glow"></div>
+  <div class="sp-mark">
+    <svg class="sp-ring" viewBox="0 0 120 120"><circle cx="60" cy="60" r="54"/></svg>
+    <img src="icons/logo.svg" alt="">
+  </div>
+  <h1 class="sp-name"><span class="r">Read</span><span class="a">APP</span></h1>
+  <p class="sp-tag">Readaptación interactiva</p>
+  <div class="sp-bar"><i></i></div>
+  <p class="sp-firma">By Jeremy Ugalde · Performance Coach</p>
+</div>
 
 <!-- INICIO -->
 <section id="s-home" class="screen">
@@ -460,9 +473,19 @@
   <div class="actions">
     <button id="btn-csv" class="secondary-btn">⬇️ Exportar CSV</button>
   </div>
+  <div class="backup-box">
+    <strong>💾 Copia de seguridad</strong>
+    <p>Guarda todo el historial en un archivo para pasarlo a otro móvil o tablet, o para no perderlo si cambia la dirección de la app.</p>
+    <div class="actions">
+      <button id="btn-backup" class="secondary-btn">Guardar copia</button>
+      <button id="btn-restore" class="secondary-btn">Restaurar copia</button>
+    </div>
+    <input id="restore-file" type="file" accept=".json,application/json" hidden>
+  </div>
 </section>
 
-<script type="module" src="app.js?v=2026-12-14a"></script>
-<script type="module" src="howto.js?v=2026-12-14a"></script>
+<script src="brand.js?v=2026-12-14b"></script>
+<script type="module" src="app.js?v=2026-12-14b"></script>
+<script type="module" src="howto.js?v=2026-12-14b"></script>
 </body>
 </html>
