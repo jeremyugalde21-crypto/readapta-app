@@ -34,6 +34,12 @@ Los resultados se guardan solo en el dispositivo (historial por jugador, exporta
 
 Las medidas son orientativas: sirven para comparar al mismo jugador con el mismo montaje.
 
+## Guía "¿Cómo se usa?"
+
+Cada juego y test tiene un botón **¿Cómo se usa?** (en los tests, **¿Cómo se hace?** / **Guía**) que abre una guía con montaje, paso a paso, qué mide y consejos. En el inicio, en Juegos y en Tests hay acceso a la **Guía de montaje** (móvil, distancia, luz, sonido). Todo está en `howto.js` y `howto.css`.
+
+Para añadir un vídeo tutorial, pon su dirección en `VIDEOS` al principio de `howto.js` (enlace de YouTube público u oculto, o un archivo subido al repositorio como `videos/lateral.mp4`). Mientras está vacío se ve el aviso "Vídeo tutorial próximamente".
+
 ## Publicar una versión nueva
 
-iPhone y iPad guardan la app en caché. Al publicar, cambia la misma versión en `version.json`, en `V` dentro de `index.html` y en los `?v=` de `app.js` y `styles.css`. La app compara su versión con `version.json` al abrirse y al volver a primer plano, y si hay una más nueva se recarga sola.
+iPhone y iPad guardan la app en caché. Al publicar, cambia la misma versión en `version.json`, en `V` dentro de `index.html` y en los `?v=` de `app.js`, `styles.css` y `howto.js`. La app compara su versión con `version.json` al abrirse y al volver a primer plano, y si hay una más nueva se recarga sola.
