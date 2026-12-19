@@ -1,0 +1,16 @@
+// Reglas de Firestore de ReadAPP. Se pegan en Firebase → Firestore Database → Reglas (cambiando el correo del administrador, en minúsculas).
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function isAdmin() { return verified() && request.auth.token.email == 'CORREO_DEL_ADMINISTRADOR'; }
+    match /permitidos/{email} {
+      allow read: if isAdmin() || (verified() && request.auth.token.email == email);
+      allow write: if isAdmin();
+    }
+    match /solicitudes/{email} {
+      allow read, delete: if isAdmin();
+      allow create, update: if verified() && request.auth.token.email == email;
+    }
+  }
+}

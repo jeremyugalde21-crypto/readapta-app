@@ -43,3 +43,14 @@ Para añadir un vídeo tutorial, pon su dirección en `VIDEOS` al principio de `
 ## Publicar una versión nueva
 
 iPhone y iPad guardan la app en caché. Al publicar, cambia la misma versión en `version.json`, en `V` dentro de `index.html` y en los `?v=` de `app.js`, `styles.css` y `howto.js`. La app compara su versión con `version.json` al abrirse y al volver a primer plano, y si hay una más nueva se recarga sola.
+
+## Acceso (solo correos aprobados)
+
+La app pide entrar con correo y contraseña (Firebase Authentication). Solo abre si el correo está confirmado
+y aparece en la lista `permitidos` de Firestore. El administrador (el correo escrito en `firestore.rules`)
+ve la fila **Accesos** en el inicio para aprobar solicitudes o quitar el acceso.
+
+- `firebase-config.js`: datos públicos del proyecto de Firebase.
+- `src/auth.js`: código fuente del acceso. La app carga `auth.bundle.js`, que se genera con
+  `npm install firebase esbuild && npx esbuild src/auth.js --bundle --format=esm --minify --outfile=auth.bundle.js`.
+- `firestore.rules`: reglas que se pegan en la consola de Firebase.

@@ -13,6 +13,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <title>ReadAPP</title>
 <link rel="stylesheet" href="styles.css?v=2026-12-14b">
+<script>document.documentElement.classList.add("locked");</script>
 <script>
 // Comprobación de versión: si el servidor tiene una versión más nueva que esta página (iPhone/iPad guardan
 // la app en caché, sobre todo desde la pantalla de inicio), recarga con ?v= para saltarse la caché.
@@ -36,6 +37,73 @@
 </script>
 </head>
 <body>
+
+<!-- ACCESO: solo correos verificados y aprobados (src/auth.js) -->
+<div id="auth-gate" role="dialog" aria-label="Acceso a ReadAPP">
+  <div class="ag-card">
+    <img src="icons/logo.svg" alt="" class="ag-logo">
+    <h1 class="brand">Read<span>APP</span></h1>
+
+    <div data-view="loading"><p class="ag-sub">Comprobando acceso…</p></div>
+
+    <form data-view="login" data-form="login" hidden>
+      <p class="ag-sub">Entra con tu correo</p>
+      <input name="email" type="email" autocomplete="username" inputmode="email" placeholder="Correo" required>
+      <input name="pass" type="password" autocomplete="current-password" placeholder="Contraseña" required>
+      <p class="ag-msg" role="alert"></p>
+      <button type="submit" class="ag-btn">Entrar</button>
+      <button type="button" class="ag-link" data-to="register">¿No tienes cuenta? <b>Crear cuenta</b></button>
+      <button type="button" class="ag-link" data-to="reset">¿Olvidaste tu contraseña?</button>
+    </form>
+
+    <form data-view="register" data-form="register" hidden>
+      <p class="ag-sub">Crea tu cuenta. Después tendrás que confirmar tu correo y esperar a que Jeremy te dé acceso.</p>
+      <input name="email" type="email" autocomplete="username" inputmode="email" placeholder="Correo" required>
+      <input name="pass" type="password" autocomplete="new-password" placeholder="Contraseña (mínimo 6)" minlength="6" required>
+      <input name="pass2" type="password" autocomplete="new-password" placeholder="Repite la contraseña" minlength="6" required>
+      <p class="ag-msg" role="alert"></p>
+      <button type="submit" class="ag-btn">Crear cuenta</button>
+      <button type="button" class="ag-link" data-to="login">Ya tengo cuenta · <b>Entrar</b></button>
+    </form>
+
+    <form data-view="reset" data-form="reset" hidden>
+      <p class="ag-sub">Te enviaremos un enlace para crear una contraseña nueva.</p>
+      <input name="email" type="email" autocomplete="username" inputmode="email" placeholder="Correo" required>
+      <p class="ag-msg" role="alert"></p>
+      <button type="submit" class="ag-btn">Enviar enlace</button>
+      <button type="button" class="ag-link" data-to="login">‹ Volver a Entrar</button>
+    </form>
+
+    <div data-view="verify" hidden>
+      <div class="ag-ic">📧</div>
+      <p class="ag-sub">Te enviamos un enlace a <b data-mail></b>. Ábrelo para confirmar tu correo (mira también en «Spam») y luego vuelve aquí.</p>
+      <p class="ag-msg" role="alert"></p>
+      <button type="button" class="ag-btn" data-act="recheck">Ya lo confirmé</button>
+      <button type="button" class="ag-link" data-act="resend">Reenviar el enlace</button>
+      <button type="button" class="ag-link" data-act="logout">Usar otro correo</button>
+    </div>
+
+    <div data-view="pending" hidden>
+      <div class="ag-ic">⏳</div>
+      <p class="ag-sub"><b data-mail></b> está confirmado. Falta que Jeremy te dé acceso: ya le llegó tu solicitud.</p>
+      <p class="ag-msg" role="alert"></p>
+      <button type="button" class="ag-btn" data-act="recheck">Comprobar de nuevo</button>
+      <button type="button" class="ag-link" data-act="logout">Usar otro correo</button>
+    </div>
+
+    <div data-view="error" hidden>
+      <div class="ag-ic">📡</div>
+      <p class="ag-msg" role="alert"></p>
+      <button type="button" class="ag-btn" data-act="recheck">Reintentar</button>
+      <button type="button" class="ag-link" data-act="logout">Cerrar sesión</button>
+    </div>
+
+    <div data-view="noconfig" hidden>
+      <div class="ag-ic">🔒</div>
+      <p class="ag-sub">El acceso todavía no está configurado.</p>
+    </div>
+  </div>
+</div>
 
 <!-- PANTALLA DE PRESENTACIÓN (brand.js la quita; un toque la salta) -->
 <div id="splash" aria-hidden="true">
@@ -66,12 +134,24 @@
     <button class="hub-card vr" data-go="s-vr"><span class="ic">🥽</span><strong>Realidad Virtual</strong><span>Juegos con gafas de RV</span><em class="soon">Próximamente</em></button>
   </div>
   <div class="rows">
+    <button class="row" id="row-access" data-go="s-access" hidden><span class="ic">🔑</span><span class="tx"><strong>Accesos</strong><span>Aprobar quién puede usar la app</span></span><span class="go">›</span></button>
     <button class="row" data-go="s-history"><span class="ic">🗂️</span><span class="tx"><strong>Historial</strong><span>Resultados por jugador</span></span><span class="go">›</span></button>
   </div>
 
   <p class="tip">📐 Trípode a 2,5–3 m, altura de cadera, cuerpo entero visible</p>
-  <div id="session-bar" class="session-bar" hidden>🔒 <span class="sb-mail"></span> <a href="/cdn-cgi/access/logout">Cerrar sesión</a></div>
+  <div id="session-bar" class="session-bar" hidden>🔒 <span class="sb-mail"></span> <button type="button" id="btn-logout">Cerrar sesión</button></div>
   <footer class="firma-pie">By Jeremy Ugalde · Performance Coach</footer>
+</section>
+
+<!-- ACCESOS (solo administrador) -->
+<section id="s-access" class="screen acc-screen" hidden>
+  <header class="bar"><button class="back" data-go="s-home">‹ Inicio</button><h2>Accesos</h2></header>
+  <p class="hint">Solo pueden usar ReadAPP los correos de la lista «Con acceso». Quien cree una cuenta y confirme su correo aparece en «Solicitudes».</p>
+  <form id="acc-add" class="acc-add">
+    <input type="email" inputmode="email" placeholder="Añadir correo a mano" autocomplete="off">
+    <button type="submit">Dar acceso</button>
+  </form>
+  <div id="acc-lists"></div>
 </section>
 
 <!-- REALIDAD VIRTUAL (próximamente) -->
@@ -485,6 +565,8 @@
   </div>
 </section>
 
+<script src="firebase-config.js?v=2026-12-14b"></script>
+<script type="module" src="auth.bundle.js?v=2026-12-14b"></script>
 <script src="brand.js?v=2026-12-14b"></script>
 <script type="module" src="app.js?v=2026-12-14b"></script>
 <script type="module" src="howto.js?v=2026-12-14b"></script>

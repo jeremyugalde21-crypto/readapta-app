@@ -517,3 +517,42 @@ input.switch:checked::after { transform: translateX(20px); }
   transition: opacity .4s; max-width: calc(100% - 32px); text-align: center; }
 .rb-toast.bad { background: #b91c1c; } .rb-toast.out { opacity: 0; }
 .session-bar{margin:18px auto 0;text-align:center;font-size:13px;color:#b9b3d9}.session-bar[hidden]{display:none}.session-bar a{color:#4fd8ff;font-weight:700;margin-left:8px;text-decoration:none}
+/* ---------- Acceso (login) ---------- */
+#auth-gate{display:none}
+html.locked #auth-gate{display:flex;position:fixed;inset:0;z-index:900;overflow-y:auto;align-items:flex-start;justify-content:center;
+  padding:calc(env(safe-area-inset-top) + 36px) 18px calc(env(safe-area-inset-bottom) + 24px);
+  background:radial-gradient(120% 80% at 50% 0%,#14305a 0%,#0b1426 55%,#070b16 100%)}
+html.locked body{overflow:hidden}
+html.locked body > .screen{display:none!important}
+.ag-card{width:100%;max-width:380px;text-align:center}
+.ag-card form,.ag-card [data-view]{display:flex;flex-direction:column;gap:12px}
+.ag-card [hidden]{display:none!important}
+.ag-logo{width:84px;height:84px;border-radius:22px;box-shadow:0 10px 30px rgba(34,211,238,.35)}
+.ag-card .brand{margin:10px 0 18px}
+.ag-sub{margin:0 0 4px;color:#c9d6ea;font-size:15px;line-height:1.45}
+.ag-ic{font-size:44px}
+.ag-card input{text-align:left;border-radius:14px;padding:14px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16)}
+.ag-card input:focus{outline:2px solid #22d3ee;border-color:transparent}
+.ag-btn{font:inherit;font-size:17px;font-weight:700;padding:15px;border:0;border-radius:14px;color:#062033;cursor:pointer;
+  background:linear-gradient(135deg,#22d3ee,#3b82f6);box-shadow:0 8px 22px rgba(34,211,238,.3)}
+.ag-btn:disabled{opacity:.6}
+.ag-link{font:inherit;font-size:14px;background:none;border:0;color:#9fb0c2;padding:6px;cursor:pointer}
+.ag-link b{color:#22d3ee}
+.ag-msg{min-height:1em;margin:0;font-size:14px;color:#fca5a5;line-height:1.4}
+.ag-msg:empty{display:none}
+.ag-msg.ok{color:#86efac}
+.session-bar button{font:inherit;font-size:13px;background:none;border:0;color:#4fd8ff;font-weight:700;margin-left:8px;cursor:pointer}
+/* Panel de accesos */
+.acc-add{display:flex;gap:8px;margin:14px 0 6px}
+.acc-add input{flex:1;min-width:0}
+.acc-add button,.acc-btns button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 14px;cursor:pointer;color:#062033;background:#22d3ee}
+#acc-lists h3{margin:22px 0 8px;font-size:15px}
+#acc-lists h3 em{font-style:normal;font-size:12px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,.12);margin-left:6px}
+#acc-lists ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+#acc-lists li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.07);border:1px solid var(--line)}
+#acc-lists li > span:first-child{flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.acc-btns{display:flex;gap:6px}
+.acc-btns button{padding:8px 10px;font-size:13px}
+.acc-btns .acc-no{background:rgba(255,255,255,.12);color:#fff}
+.acc-you{font-size:12px;color:#9fb0c2}
+.acc-empty{color:#9fb0c2;font-size:14px;margin:0}
