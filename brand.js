@@ -97,4 +97,18 @@
       r.readAsText(f);
     });
   }
+
+  // ---------- Sesión (acceso privado con Cloudflare Access) ----------
+  // Si la app está detrás de Cloudflare Access, muestra con qué correo se entró y un botón para salir.
+  // En cualquier otro sitio (p. ej. sin Access) la petición falla y no se muestra nada.
+  var who = document.getElementById("session-bar");
+  if (who && location.protocol === "https:" && !/github\.io$/.test(location.hostname)) {
+    fetch("/cdn-cgi/access/get-identity", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.email) return;
+        who.querySelector(".sb-mail").textContent = j.email;
+        who.hidden = false;
+      }).catch(function () {});
+  }
 })();
